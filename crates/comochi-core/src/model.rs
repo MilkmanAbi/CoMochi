@@ -155,6 +155,8 @@ bitset!(Flags:
     READONLY = 9,
     PASSWORD = 10,
     MODAL = 11,
+    // Reachable with Tab. Not printed; used for Tab estimates.
+    FOCUSABLE = 12,
 );
 
 bitset!(Actions:

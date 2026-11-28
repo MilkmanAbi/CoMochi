@@ -63,6 +63,9 @@ pub enum Command {
         /// Only this element and its contents
         #[arg(long)]
         at: Option<u32>,
+        /// What Tab reaches, with presses from the focus
+        #[arg(long)]
+        tabs: bool,
         /// Roughly how many tokens to print
         #[arg(long)]
         budget: Option<u32>,
@@ -246,6 +249,7 @@ impl Command {
                 since,
                 q,
                 at,
+                tabs,
                 budget,
             } => plan(
                 method::STATE,
@@ -254,6 +258,7 @@ impl Command {
                     ("since", since.clone().map(Value::from)),
                     ("q", q.clone().map(Value::from)),
                     ("at", at.map(Value::from)),
+                    ("tabs", on(*tabs)),
                     ("budget", budget.map(Value::from)),
                 ]),
             ),

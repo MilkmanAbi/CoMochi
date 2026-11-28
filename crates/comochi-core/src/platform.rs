@@ -47,6 +47,52 @@ pub enum Direction {
     Right,
 }
 
+/// A screen position in physical pixels.
+pub type Point = (i32, i32);
+
+/// Pointer and touch movements beyond a click. Points are on screen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Gesture {
+    /// Mouse wheel notches at a point.
+    Wheel {
+        at: Point,
+        direction: Direction,
+        notches: u32,
+    },
+    Drag {
+        from: Point,
+        to: Point,
+        button: Button,
+    },
+    Hover {
+        at: Point,
+        millis: u32,
+    },
+    Tap {
+        at: Point,
+        count: u32,
+    },
+    Hold {
+        at: Point,
+        millis: u32,
+    },
+    Swipe {
+        at: Point,
+        /// Where the fingers end, relative to where they start.
+        by: Point,
+        fingers: u32,
+    },
+    /// Two fingers around `at`; above 1 spreads them.
+    Pinch {
+        at: Point,
+        scale: f64,
+    },
+    Rotate {
+        at: Point,
+        degrees: f64,
+    },
+}
+
 /// Which input routes an action may use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InputRules {
@@ -93,6 +139,12 @@ pub trait Elements {
     fn scroll(&self, chain: &[u32], direction: Direction, pages: u32, rules: InputRules) -> Acted;
     /// A named secondary action.
     fn invoke(&self, handle: u32, action: &str, rules: InputRules) -> Acted;
+    /// Scrolls the element into view if needed and gives its rectangle now.
+    fn reveal(&self, handle: u32) -> Option<Rect>;
+    /// Moves keyboard focus to the element with Tab, or Shift+Tab when
+    /// `estimate` is negative. `estimate` is the expected number of presses.
+    /// Returns the presses used, negative for Shift+Tab.
+    fn tab_to(&self, handle: u32, estimate: i32, rules: InputRules) -> Result<i32, Refusal>;
 }
 
 /// One read of a window.
@@ -168,6 +220,8 @@ pub trait Platform {
     ) -> Acted;
     /// A key or shortcut such as `ctrl+s`, sent to a window.
     fn key(&mut self, id: WindowId, combo: &str, rules: InputRules) -> Acted;
+    /// A gesture inside a window. Every point must be in that window.
+    fn gesture(&mut self, id: WindowId, gesture: &Gesture, rules: InputRules) -> Acted;
     fn capture(&mut self, id: WindowId) -> Result<Shot, String>;
     /// Starts a program (already checked to be a plain program) without asking
     /// for focus.

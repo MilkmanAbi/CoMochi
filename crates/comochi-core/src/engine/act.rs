@@ -5,7 +5,10 @@ use super::{Call, Engine, Reply};
 use crate::behaviour::{self, Behaviour};
 use crate::memory::Query;
 use crate::picture::Picture;
-use crate::platform::{Acted, Button, Control, Elements, Refusal, Settle, WindowId, WindowInfo};
+use crate::platform::{
+    Acted, Button, Control, Direction, Elements, Gesture, Point, Refusal, Settle, WindowId,
+    WindowInfo,
+};
 use crate::policy::Tier;
 use crate::render::clean;
 use crate::steps::{At, Condition, Step};
@@ -15,6 +18,8 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 const MAX_STEPS: usize = 40;
+/// Mouse wheel notches for one page of scrolling at a point.
+const NOTCHES_PER_PAGE: u32 = 5;
 /// Stays well inside common client tool timeouts.
 const BATCH_LIMIT: Duration = Duration::from_secs(25);
 
@@ -198,7 +203,7 @@ impl Engine {
             control,
             start: Instant::now(),
         };
-        let mut rungs: Vec<&str> = Vec::new();
+        let mut rungs: Vec<String> = Vec::new();
         let mut failure = None;
         for (i, step) in parsed.iter().enumerate() {
             let waiting = matches!(step, Step::Wait { .. });
@@ -224,7 +229,7 @@ impl Engine {
             };
             let result = self.step(&mut batch, step, settle);
             let (rung, ok) = match &result {
-                Ok(rung) => (*rung, true),
+                Ok(rung) => (rung.as_str(), true),
                 Err(r) => (r.code, false),
             };
             if !waiting {
@@ -287,13 +292,60 @@ impl Engine {
         })
     }
 
+    /// A screen point for a step: the middle of an element (scrolled into
+    /// view first) or a pixel of the last picture. Always inside the window.
+    fn point(&mut self, batch: &Batch<'_>, at: At) -> Result<Point, Refusal> {
+        let window = batch.info.id;
+        let now = self
+            .platform
+            .window(window)
+            .ok_or_else(|| Refusal::new("gone", "the window closed"))?;
+        let (x, y) = match at {
+            At::Ref(r) => {
+                let handle = self.target(batch, r)?;
+                let rect = self
+                    .elements(batch)?
+                    .reveal(handle)
+                    .filter(|r| !r.is_empty())
+                    .ok_or_else(|| Refusal::new("no_area", "element has no area on screen"))?;
+                rect.center()
+            }
+            At::Pixel(x, y) => {
+                let (origin, scale) = self
+                    .session(&batch.call.session)
+                    .views
+                    .get(&batch.number)
+                    .and_then(|v| v.picture)
+                    .ok_or_else(|| Refusal::new("no_picture", "call look before pixel targets"))?;
+                Picture::to_screen(origin, scale, x, y)
+            }
+        };
+        let r = now.rect;
+        if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h {
+            return Err(Refusal::new("outside", "that point is not in the window"));
+        }
+        Ok((x, y))
+    }
+
     /// Runs one step and waits for the UI to react. Returns the route used.
-    fn step(&mut self, batch: &mut Batch<'_>, step: &Step, settle: Settle) -> Acted {
+    fn step(
+        &mut self,
+        batch: &mut Batch<'_>,
+        step: &Step,
+        settle: Settle,
+    ) -> Result<String, Refusal> {
         if let Step::Wait { condition, seconds } = step {
-            return self.wait(batch, condition, *seconds);
+            return self.wait(batch, condition, *seconds).map(str::to_string);
         }
         let window = batch.info.id;
         let rules = batch.behaviour.input;
+        if step.needs_real_input() && !rules.real_input {
+            return Err(Refusal::new(
+                "needs_foreground",
+                "drags, hovering and touch gestures need the real pointer; use takeover, \
+                 handsoff or separate mode",
+            ));
+        }
         // A dialog that blocks the window takes the keys and the front.
         let enabled = self.platform.window(window).is_some_and(|i| i.enabled);
         let front = if enabled {
@@ -309,9 +361,10 @@ impl Engine {
             // Best effort: many actions work without it.
             self.platform.bring_forward(front);
         }
-        let mut watch = self.platform.watch(batch.info.pid);
+        // Listens from before the action, so nothing it causes is missed.
+        let watch = self.platform.watch(batch.info.pid);
         // Held until the UI has settled, so the person's window stays in front.
-        let mut guard = batch
+        let guard = batch
             .behaviour
             .protect_focus
             .then(|| self.platform.guard(window));
@@ -330,26 +383,12 @@ impl Engine {
                 }
             }
             Step::Click {
-                at: At::Pixel(x, y),
+                at: at @ At::Pixel(..),
                 button,
                 count,
             } => {
-                let (origin, scale) = self
-                    .session(&batch.call.session)
-                    .views
-                    .get(&batch.number)
-                    .and_then(|v| v.picture)
-                    .ok_or_else(|| Refusal::new("no_picture", "call look before pixel clicks"))?;
-                let (sx, sy) = Picture::to_screen(origin, scale, *x, *y);
-                let now = self
-                    .platform
-                    .window(window)
-                    .ok_or_else(|| Refusal::new("gone", "the window closed"))?;
-                let r = now.rect;
-                if sx < r.x || sy < r.y || sx >= r.x + r.w || sy >= r.y + r.h {
-                    return Err(Refusal::new("outside", "that point is not in the window"));
-                }
-                if !now.enabled {
+                let (sx, sy) = self.point(batch, *at)?;
+                if !enabled {
                     return Err(Refusal::new("behind_modal", "a dialog blocks this window"));
                 }
                 self.platform
@@ -372,9 +411,31 @@ impl Engine {
                 let handle = self.target(batch, *target)?;
                 self.elements(batch)?.set_value(handle, value)
             }
-            Step::Key { combo } => self.platform.key(front, combo, rules),
+            Step::Key { combo, times } => {
+                let mut rung = "keys";
+                for _ in 0..*times {
+                    rung = self.platform.key(front, combo, rules)?;
+                }
+                if *times > 1 {
+                    return self.settled(watch, guard, settle, format!("{rung}x{times}"));
+                }
+                Ok(rung)
+            }
+            Step::Tab { target } => {
+                // A fresh read, so the estimate starts from where focus is now.
+                self.refresh(&batch.call.session, batch.number, window)
+                    .map_err(|e| Refusal::new("gone", e))?;
+                let handle = self.handle_of(batch, *target)?;
+                let estimate = self
+                    .session(&batch.call.session)
+                    .memory
+                    .tab_distance(batch.number, *target)
+                    .unwrap_or(1);
+                let used = self.elements(batch)?.tab_to(handle, estimate, rules)?;
+                return self.settled(watch, guard, settle, format!("tab{used:+}"));
+            }
             Step::Scroll {
-                target,
+                at: At::Ref(target),
                 direction,
                 pages,
             } => {
@@ -394,12 +455,104 @@ impl Engine {
                 self.elements(batch)?
                     .scroll(&chain, *direction, *pages, rules)
             }
+            Step::Scroll {
+                at: at @ At::Pixel(..),
+                direction,
+                pages,
+            } => {
+                let at = self.point(batch, *at)?;
+                let gesture = Gesture::Wheel {
+                    at,
+                    direction: *direction,
+                    notches: pages * NOTCHES_PER_PAGE,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
             Step::Invoke { target, action } => {
                 let handle = self.target(batch, *target)?;
                 self.elements(batch)?.invoke(handle, action, rules)
             }
+            Step::Drag { from, to, button } => {
+                let gesture = Gesture::Drag {
+                    from: self.point(batch, *from)?,
+                    to: self.point(batch, *to)?,
+                    button: *button,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
+            Step::Hover { at, millis } => {
+                let gesture = Gesture::Hover {
+                    at: self.point(batch, *at)?,
+                    millis: *millis,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
+            Step::Tap { at, count } => {
+                let gesture = Gesture::Tap {
+                    at: self.point(batch, *at)?,
+                    count: *count,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
+            Step::Hold { at, millis } => {
+                let gesture = Gesture::Hold {
+                    at: self.point(batch, *at)?,
+                    millis: *millis,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
+            Step::Swipe {
+                at,
+                direction,
+                percent,
+                fingers,
+            } => {
+                let start = self.point(batch, *at)?;
+                let size = self
+                    .platform
+                    .window(window)
+                    .map_or((0, 0), |w| (w.rect.w, w.rect.h));
+                let part = |length: i32| length * *percent as i32 / 100;
+                let by = match direction {
+                    Direction::Left => (-part(size.0), 0),
+                    Direction::Right => (part(size.0), 0),
+                    Direction::Up => (0, -part(size.1)),
+                    Direction::Down => (0, part(size.1)),
+                };
+                let gesture = Gesture::Swipe {
+                    at: start,
+                    by,
+                    fingers: *fingers,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
+            Step::Pinch { at, scale } => {
+                let gesture = Gesture::Pinch {
+                    at: self.point(batch, *at)?,
+                    scale: *scale,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
+            Step::Rotate { at, degrees } => {
+                let gesture = Gesture::Rotate {
+                    at: self.point(batch, *at)?,
+                    degrees: *degrees,
+                };
+                self.platform.gesture(window, &gesture, rules)
+            }
             Step::Wait { .. } => unreachable!("handled above"),
         }?;
+        self.settled(watch, guard, settle, done.to_string())
+    }
+
+    /// Waits for the UI to react, keeping the person's window in front.
+    fn settled(
+        &mut self,
+        mut watch: Box<dyn crate::platform::Watch>,
+        mut guard: Option<Box<dyn crate::platform::Guard>>,
+        settle: Settle,
+        rung: String,
+    ) -> Result<String, Refusal> {
         if let Some(guard) = &mut guard {
             guard.check();
         }
@@ -408,7 +561,7 @@ impl Engine {
                 guard.check();
             }
         });
-        Ok(done)
+        Ok(rung)
     }
 
     fn wait(&mut self, batch: &Batch<'_>, condition: &Condition, seconds: u64) -> Acted {

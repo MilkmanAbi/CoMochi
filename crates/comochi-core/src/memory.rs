@@ -23,6 +23,8 @@ pub struct Query {
     pub at: Option<u32>,
     /// Approximate output token limit.
     pub budget: usize,
+    /// List what Tab reaches, in order, with presses from the focus.
+    pub tabs: bool,
 }
 
 impl Default for Query {
@@ -32,6 +34,7 @@ impl Default for Query {
             q: None,
             at: None,
             budget: DEFAULT_BUDGET,
+            tabs: false,
         }
     }
 }
@@ -159,6 +162,14 @@ impl Memory {
         w.current = render::lines(&compact(root, &wide), &mut w.refs);
     }
 
+    /// Expected Tab presses from the focused element to `r`, negative for
+    /// Shift+Tab, by the order of Tab-reachable elements in the tree. An
+    /// estimate: apps can order Tab differently.
+    pub fn tab_distance(&self, window: u64, r: u32) -> Option<i32> {
+        let w = self.windows.get(&window)?;
+        tab_distance(&w.current, r)
+    }
+
     /// Whether any current element's name or value contains `needle`.
     pub fn contains_text(&self, window: u64, needle: &str) -> bool {
         let needle = needle.to_lowercase();
@@ -187,14 +198,18 @@ impl Memory {
         let w = self.windows.entry(window).or_default();
         let lines = render::lines(&compact(root, &Options::default()), &mut w.refs);
 
-        let search = query.q.is_some() || query.at.is_some();
+        let search = query.q.is_some() || query.at.is_some() || query.tabs;
         let (observation, baseline, known, current) = if search {
             let wide = Options {
                 include_offscreen: true,
                 max_items: usize::MAX,
             };
             let expanded = render::lines(&compact(root, &wide), &mut w.refs);
-            let observation = find(header, &id, &expanded, query);
+            let observation = if query.tabs {
+                tab_order(header, &id, &expanded, query.budget)
+            } else {
+                find(header, &id, &expanded, query)
+            };
             // A search shows a few lines. It must not become the new baseline,
             // or later deltas would miss what changed outside those lines.
             let (baseline, mut known) = match w.history.back() {
@@ -475,6 +490,80 @@ fn find(header: &str, id: &str, lines: &[Line], query: &Query) -> Observation {
             "\n… {} more matches (narrow q= or raise budget)",
             hits.len() - matched
         );
+    }
+    Observation {
+        text,
+        version: id.to_string(),
+        target: Target::Search,
+        printed,
+        removed: Vec::new(),
+        hidden: Vec::new(),
+        back: Vec::new(),
+    }
+}
+
+/// Elements Tab can reach, in tree order. Hidden ones are left out: Tab stays
+/// inside an open dialog. Items of lists, trees, tables, menus and tab strips
+/// are reached with the arrow keys once their container has focus.
+fn reachable(lines: &[Line]) -> Vec<&Line> {
+    use crate::model::{Flags, Role};
+    lines
+        .iter()
+        .filter(|l| !l.hidden && l.node.flags.has(Flags::FOCUSABLE))
+        .filter(|l| !l.node.flags.has(Flags::DISABLED))
+        .filter(|l| {
+            !matches!(
+                l.node.role,
+                Role::Item | Role::Row | Role::Node | Role::Cell | Role::MenuItem | Role::Tab
+            ) || l.node.flags.has(Flags::FOCUSED)
+        })
+        .collect()
+}
+
+fn tab_distance(lines: &[Line], r: u32) -> Option<i32> {
+    let order = reachable(lines);
+    let to = order.iter().position(|l| l.r == r)? as i32;
+    let from = order
+        .iter()
+        .position(|l| l.node.flags.has(crate::model::Flags::FOCUSED))
+        .map_or(-1, |i| i as i32);
+    Some(to - from)
+}
+
+fn tab_order(header: &str, id: &str, lines: &[Line], budget: usize) -> Observation {
+    let order = reachable(lines);
+    let focused = order
+        .iter()
+        .position(|l| l.node.flags.has(crate::model::Flags::FOCUSED));
+    let mut text = format!("{header} v={id} (Tab order, presses from focus; estimates)");
+    let mut printed = Vec::new();
+    let mut used = 0;
+    // Nearest first, so a tight budget keeps what is cheapest to reach.
+    let mut chosen: Vec<(i32, &Line)> = order
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (i as i32 - focused.map_or(-1, |f| f as i32), *l))
+        .collect();
+    chosen.sort_by_key(|(d, _)| d.abs());
+    let mut kept = Vec::new();
+    for (d, line) in chosen {
+        let cost = render::tokens(&line.body) + 2;
+        if used + cost > budget {
+            break;
+        }
+        used += cost;
+        kept.push((d, line));
+    }
+    let left = order.len() - kept.len();
+    kept.sort_by_key(|(d, _)| *d);
+    for (d, line) in kept {
+        let _ = write!(text, "\n{d:+} {} {}", line.r, line.body);
+        printed.push((line.r, line.body.clone()));
+    }
+    if order.is_empty() {
+        text.push_str("\nnothing here is reachable with Tab");
+    } else if left > 0 {
+        let _ = write!(text, "\n… {left} more (raise budget)");
     }
     Observation {
         text,

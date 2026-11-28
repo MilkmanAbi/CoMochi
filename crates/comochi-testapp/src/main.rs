@@ -16,8 +16,14 @@ fn main() -> windows::core::Result<()> {
 
 #[cfg(windows)]
 mod app {
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
     use std::io::Write;
+    use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::OnceLock;
+    use std::time::Instant;
+    /// Sent after the pointer has rested on a window that asked for it.
+    const WM_MOUSEHOVER: u32 = 0x02A1;
     use windows::core::{w, Result, PCWSTR};
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{GetStockObject, COLOR_BTNFACE, DEFAULT_GUI_FONT, HBRUSH};
@@ -26,6 +32,9 @@ mod app {
         GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        TrackMouseEvent, TME_HOVER, TRACKMOUSEEVENT,
+    };
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const EDIT: i32 = 101;
@@ -37,12 +46,137 @@ mod app {
     const SECRET: i32 = 108;
     const DISABLED: i32 = 109;
     const COMBO: i32 = 110;
+    const PAD: i32 = 111;
     const OK: i32 = 1;
     const CANCEL: i32 = 2;
     /// Closes itself eventually, so a failed test leaves nothing behind.
     const LIFETIME_MS: u32 = 180_000;
 
     static LOG: OnceLock<String> = OnceLock::new();
+    /// The pad's original button procedure.
+    static BUTTON_PROC: AtomicIsize = AtomicIsize::new(0);
+
+    /// What the pad has seen of one pointer: start, last place, when it began.
+    struct Contact {
+        start: (i32, i32),
+        last: (i32, i32),
+        since: Instant,
+    }
+
+    thread_local! {
+        static CONTACTS: RefCell<BTreeMap<u32, Contact>> = const { RefCell::new(BTreeMap::new()) };
+        static DOWN_AT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+        /// The finished gesture: fingers, first finger's movement, gap and turn.
+        static TOUCHES: RefCell<Vec<Contact>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn screen_point(lparam: LPARAM) -> (i32, i32) {
+        (
+            (lparam.0 & 0xffff) as i16 as i32,
+            ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+        )
+    }
+
+    fn gap(a: (i32, i32), b: (i32, i32)) -> f64 {
+        (((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)) as f64).sqrt()
+    }
+
+    fn angle(a: (i32, i32), b: (i32, i32)) -> f64 {
+        ((b.1 - a.1) as f64).atan2((b.0 - a.0) as f64).to_degrees()
+    }
+
+    /// A button that reports what pointers, fingers and the wheel do on it.
+    unsafe extern "system" fn pad_proc(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let id = (wparam.0 & 0xffff) as u32;
+        match message {
+            WM_POINTERDOWN => {
+                CONTACTS.with_borrow_mut(|c| {
+                    let at = screen_point(lparam);
+                    c.insert(
+                        id,
+                        Contact {
+                            start: at,
+                            last: at,
+                            since: Instant::now(),
+                        },
+                    );
+                });
+                return LRESULT(0);
+            }
+            WM_POINTERUPDATE => {
+                CONTACTS.with_borrow_mut(|c| {
+                    if let Some(contact) = c.get_mut(&id) {
+                        contact.last = screen_point(lparam);
+                    }
+                });
+                return LRESULT(0);
+            }
+            WM_POINTERUP => {
+                let finished = CONTACTS.with_borrow_mut(|c| c.remove(&id));
+                let empty = CONTACTS.with_borrow(|c| c.is_empty());
+                if let Some(contact) = finished {
+                    TOUCHES.with_borrow_mut(|t| t.push(contact));
+                }
+                if empty {
+                    let touches = TOUCHES.with_borrow_mut(std::mem::take);
+                    if let Some(first) = touches.first() {
+                        let held = first.since.elapsed().as_millis();
+                        let moved = (first.last.0 - first.start.0, first.last.1 - first.start.1);
+                        let mut entry = format!(
+                            "pad:touch fingers={} moved={},{} held={held}",
+                            touches.len(),
+                            moved.0,
+                            moved.1
+                        );
+                        if let [a, b, ..] = touches.as_slice() {
+                            let turn = angle(a.last, b.last) - angle(a.start, b.start);
+                            let turn = (turn + 540.0).rem_euclid(360.0) - 180.0;
+                            entry.push_str(&format!(
+                                " gap={:.0}->{:.0} turn={turn:.0}",
+                                gap(a.start, b.start),
+                                gap(a.last, b.last)
+                            ));
+                        }
+                        log(&entry);
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => DOWN_AT.set(screen_point(lparam)),
+            WM_LBUTTONUP => {
+                let (x, y) = screen_point(lparam);
+                let (sx, sy) = DOWN_AT.get();
+                // Client coordinates; only the difference matters.
+                log(&format!("pad:drag {},{}", x - sx, y - sy));
+            }
+            WM_RBUTTONUP => log("pad:right"),
+            WM_MOUSEWHEEL => {
+                log(&format!("pad:wheel {}", (wparam.0 >> 16) as u16 as i16));
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => unsafe {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_HOVER,
+                    hwndTrack: window,
+                    dwHoverTime: 400,
+                };
+                let _ = TrackMouseEvent(&mut track);
+            },
+            WM_MOUSEHOVER => log("pad:hover"),
+            _ => {}
+        }
+        let original = BUTTON_PROC.load(Ordering::SeqCst);
+        unsafe {
+            let original: WNDPROC = std::mem::transmute(original);
+            CallWindowProcW(original, window, message, wparam, lparam)
+        }
+    }
 
     fn log(entry: &str) {
         if let Some(path) = LOG.get() {
@@ -278,14 +412,21 @@ mod app {
                 (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32,
                 (90, 12, 200, 24),
             )?;
-            control(window, w!("BUTTON"), "Apply", APPLY, 0, (300, 10, 90, 28))?;
+            control(
+                window,
+                w!("BUTTON"),
+                "Apply",
+                APPLY,
+                WS_TABSTOP.0,
+                (300, 10, 90, 28),
+            )?;
             control(window, w!("STATIC"), "ready", STATUS, 0, (16, 46, 370, 20))?;
             control(
                 window,
                 w!("BUTTON"),
                 "Enable thing",
                 CHECK,
-                BS_AUTOCHECKBOX as u32,
+                BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0,
                 (16, 72, 160, 24),
             )?;
             // A static created just before a control becomes its accessible name.
@@ -295,7 +436,7 @@ mod app {
                 w!("LISTBOX"),
                 "",
                 LIST,
-                (WS_BORDER | WS_VSCROLL).0 | LBS_NOTIFY as u32,
+                (WS_BORDER | WS_VSCROLL | WS_TABSTOP).0 | LBS_NOTIFY as u32,
                 (16, 104, 200, 140),
             )?;
             for i in 0..60 {
@@ -313,7 +454,7 @@ mod app {
                 w!("COMBOBOX"),
                 "",
                 COMBO,
-                CBS_DROPDOWNLIST as u32,
+                CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0,
                 (240, 104, 150, 120),
             )?;
             for name in ["alpha", "beta", "gamma"] {
@@ -330,7 +471,7 @@ mod app {
                 w!("BUTTON"),
                 "Open dialog",
                 OPEN,
-                0,
+                WS_TABSTOP.0,
                 (16, 260, 120, 28),
             )?;
             control(window, w!("STATIC"), "Secret", 207, 0, (16, 304, 60, 20))?;
@@ -339,7 +480,7 @@ mod app {
                 w!("EDIT"),
                 "",
                 SECRET,
-                WS_BORDER.0 | ES_PASSWORD as u32,
+                (WS_BORDER | WS_TABSTOP).0 | ES_PASSWORD as u32,
                 (90, 302, 200, 24),
             )?;
             control(
@@ -350,6 +491,9 @@ mod app {
                 WS_DISABLED.0,
                 (16, 340, 100, 28),
             )?;
+            let pad = control(window, w!("BUTTON"), "Pad", PAD, 0, (140, 336, 250, 86))?;
+            let original = SetWindowLongPtrW(pad, GWLP_WNDPROC, pad_proc as *const () as isize);
+            BUTTON_PROC.store(original, Ordering::SeqCst);
             SetTimer(Some(window), 1, LIFETIME_MS, None);
             // Shown without activation, so tests do not take the user's focus.
             let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -357,6 +501,10 @@ mod app {
 
             let mut message = MSG::default();
             while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                // Tab, Shift+Tab, Enter and Esc between controls, as dialogs do.
+                if IsDialogMessageW(window, &message).as_bool() {
+                    continue;
+                }
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
             }

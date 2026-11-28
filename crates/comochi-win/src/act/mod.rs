@@ -9,9 +9,11 @@
 pub mod keys;
 mod posted;
 mod real;
+mod touch;
 
 use crate::win;
-use comochi_core::platform::{Acted, Button, Direction, InputRules, Refusal};
+use comochi_core::platform::{Acted, Button, Direction, Gesture, InputRules, Refusal};
+use comochi_core::Rect;
 use std::sync::mpsc;
 use std::time::Duration;
 use windows::core::{Interface, BSTR};
@@ -371,7 +373,8 @@ pub fn scroll(
     // The wheel works almost everywhere, when real input is allowed.
     if rules.real_input {
         if let Some(Ok((x, y))) = chain.first().map(|e| centre(e)) {
-            return real::wheel(surface_at(window, x, y), x, y, direction, pages);
+            let notches = pages * real::NOTCHES_PER_PAGE;
+            return real::wheel(surface_at(window, x, y), x, y, direction, notches);
         }
     }
     if vertical {
@@ -444,5 +447,171 @@ pub fn invoke(
             "bad_action",
             "actions: invoke toggle select expand collapse show focus",
         )),
+    }
+}
+
+/// A gesture at screen points inside `window` or its dialogs.
+pub fn gesture(window: HWND, gesture: &Gesture, rules: InputRules) -> Acted {
+    let at = match gesture {
+        Gesture::Wheel { at, .. }
+        | Gesture::Drag { from: at, .. }
+        | Gesture::Hover { at, .. }
+        | Gesture::Tap { at, .. }
+        | Gesture::Hold { at, .. }
+        | Gesture::Swipe { at, .. }
+        | Gesture::Pinch { at, .. }
+        | Gesture::Rotate { at, .. } => *at,
+    };
+    let surface = surface_at(window, at.0, at.1);
+    if let Gesture::Wheel {
+        at,
+        direction,
+        notches,
+    } = gesture
+    {
+        if real_wanted(rules) {
+            return real::wheel(surface, at.0, at.1, *direction, *notches);
+        }
+        return match posted::wheel(surface, at.0, at.1, *direction, *notches) {
+            Err(r) if r.code == "needs_foreground" && rules.real_input => {
+                real::wheel(surface, at.0, at.1, *direction, *notches)
+            }
+            result => result,
+        };
+    }
+    if !rules.real_input {
+        return Err(Refusal::new(
+            "needs_foreground",
+            "this needs the real pointer or a finger",
+        ));
+    }
+    match gesture {
+        Gesture::Drag { from, to, button } => real::drag(surface, *from, *to, *button),
+        Gesture::Hover { at, millis } => real::hover(surface, at.0, at.1, *millis),
+        Gesture::Tap { at, count } => touch::tap(surface, *at, *count),
+        Gesture::Hold { at, millis } => touch::hold(surface, *at, *millis),
+        Gesture::Swipe { at, by, fingers } => touch::swipe(surface, *at, *by, *fingers),
+        Gesture::Pinch { at, scale } => touch::pinch(surface, *at, *scale),
+        Gesture::Rotate { at, degrees } => touch::rotate(surface, *at, *degrees),
+        Gesture::Wheel { .. } => unreachable!("handled above"),
+    }
+}
+
+/// Scrolls an element into view if it is out of it; its rectangle now.
+pub fn reveal(element: &IUIAutomationElement) -> Option<Rect> {
+    if unsafe { element.CurrentIsOffscreen() }.is_ok_and(|b| b.as_bool()) {
+        scroll_into_view(element);
+    }
+    let r = unsafe { element.CurrentBoundingRectangle() }.ok()?;
+    Some(Rect {
+        x: r.left,
+        y: r.top,
+        w: r.right - r.left,
+        h: r.bottom - r.top,
+    })
+}
+
+/// Most Tab presses in one step.
+const MOST_TABS: i32 = 60;
+
+/// Whether keyboard focus is on `element`. In the background only native
+/// controls can be told apart, through the window's own focus.
+fn has_focus(
+    automation: &IUIAutomation,
+    element: &IUIAutomationElement,
+    window: HWND,
+    rules: InputRules,
+) -> Option<bool> {
+    if rules.real_input {
+        let focused = unsafe { automation.GetFocusedElement() }.ok()?;
+        return Some(
+            unsafe { automation.CompareElements(element, &focused) }.is_ok_and(|b| b.as_bool()),
+        );
+    }
+    let native = native_handle(element)?;
+    Some(win::focused_control(window) == Some(native))
+}
+
+/// Something that names the focus, to notice Tab going all the way round.
+fn focus_mark(automation: &IUIAutomation, window: HWND, rules: InputRules) -> Option<String> {
+    if rules.real_input {
+        let focused = unsafe { automation.GetFocusedElement() }.ok()?;
+        let id = unsafe { focused.GetRuntimeId() }.ok()?;
+        return Some(format!("{:?}", id));
+    }
+    win::focused_control(window).map(|h| format!("{:?}", h.0))
+}
+
+fn press_tab(window: HWND, count: i32, backwards: bool, rules: InputRules) -> Result<(), Refusal> {
+    let combo = keys::Combo {
+        modifiers: if backwards { vec![keys::SHIFT] } else { vec![] },
+        key: keys::TAB,
+        character: None,
+    };
+    for _ in 0..count {
+        if rules.real_input {
+            real::key(window, &combo)?;
+        } else {
+            posted::key(window, &combo)?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves focus with Tab: the estimated presses in one burst, then one at a time
+/// until focus arrives, goes all the way round, or the limit is reached.
+pub fn tab_to(
+    automation: &IUIAutomation,
+    element: &IUIAutomationElement,
+    window: HWND,
+    estimate: i32,
+    rules: InputRules,
+) -> Result<i32, Refusal> {
+    require_enabled(element)?;
+    if !unsafe { element.CurrentIsKeyboardFocusable() }.is_ok_and(|b| b.as_bool()) {
+        return Err(Refusal::new(
+            "not_focusable",
+            "Tab cannot reach this element; click it instead",
+        ));
+    }
+    let unknown = || {
+        Refusal::new(
+            "needs_foreground",
+            "focus inside this app cannot be followed in the background",
+        )
+    };
+    if has_focus(automation, element, window, rules).ok_or_else(unknown)? {
+        return Ok(0);
+    }
+    if rules.real_input {
+        real::ensure_front(window)?;
+    }
+    // Shift cannot be posted, so in the background Tab only goes forwards.
+    let backwards = estimate < 0 && rules.real_input;
+    let sign = if backwards { -1 } else { 1 };
+    let start = focus_mark(automation, window, rules);
+    let burst = estimate.abs().clamp(1, MOST_TABS);
+    press_tab(window, burst, backwards, rules)?;
+    std::thread::sleep(Duration::from_millis(80));
+    let mut used = burst;
+    loop {
+        if has_focus(automation, element, window, rules).ok_or_else(unknown)? {
+            return Ok(sign * used);
+        }
+        if used >= MOST_TABS {
+            return Err(Refusal::new(
+                "not_reached",
+                format!("{used} presses of Tab did not reach it; click it instead"),
+            ));
+        }
+        if used > burst && focus_mark(automation, window, rules) == start {
+            return Err(Refusal::new(
+                "not_reached",
+                "Tab went all the way round without reaching it; click it instead",
+            ));
+        }
+        press_tab(window, 1, backwards, rules)?;
+        used += 1;
+        std::thread::sleep(Duration::from_millis(40));
     }
 }

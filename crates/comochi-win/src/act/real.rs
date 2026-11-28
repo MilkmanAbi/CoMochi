@@ -25,7 +25,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CHUNK: usize = 16;
 /// One notch of a mouse wheel.
 const NOTCH: i32 = 120;
-const NOTCHES_PER_PAGE: u32 = 5;
+/// One page of scrolling, when a wheel stands in for a scroll bar.
+pub const NOTCHES_PER_PAGE: u32 = 5;
+/// Pointer moves in a drag.
+const DRAG_STEPS: i32 = 24;
 
 fn in_front(window: HWND) -> bool {
     win::belongs_to(unsafe { GetForegroundWindow() }, window)
@@ -124,7 +127,7 @@ pub fn click(window: HWND, x: i32, y: i32, button: Button, count: u32) -> Acted 
     Ok("mouse")
 }
 
-pub fn wheel(window: HWND, x: i32, y: i32, direction: Direction, pages: u32) -> Acted {
+pub fn wheel(window: HWND, x: i32, y: i32, direction: Direction, notches: u32) -> Acted {
     aim(window, x, y)?;
     let (flags, delta) = match direction {
         Direction::Up => (MOUSEEVENTF_WHEEL, NOTCH),
@@ -132,7 +135,7 @@ pub fn wheel(window: HWND, x: i32, y: i32, direction: Direction, pages: u32) -> 
         Direction::Left => (MOUSEEVENTF_HWHEEL, -NOTCH),
         Direction::Right => (MOUSEEVENTF_HWHEEL, NOTCH),
     };
-    for _ in 0..pages.clamp(1, 20) * NOTCHES_PER_PAGE {
+    for _ in 0..notches.clamp(1, 100) {
         send(&[mouse(flags, 0, 0, delta)])?;
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -217,4 +220,58 @@ pub fn type_text(window: HWND, text: &str) -> Acted {
         std::thread::sleep(Duration::from_millis(4));
     }
     Ok("typed")
+}
+
+/// Holds the pointer still over a point, for tooltips and hover menus.
+pub fn hover(window: HWND, x: i32, y: i32, millis: u32) -> Acted {
+    aim(window, x, y)?;
+    let end = std::time::Instant::now() + Duration::from_millis(u64::from(millis));
+    while std::time::Instant::now() < end {
+        if !in_front(window) {
+            return Err(Refusal::new(
+                "interrupted",
+                "another window came to the front",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok("hover")
+}
+
+/// Presses at one point, glides to another and lets go. Both must be in the
+/// window, and it must stay in front all the way.
+pub fn drag(window: HWND, from: (i32, i32), to: (i32, i32), button: Button) -> Acted {
+    let r = win::frame_rect(window);
+    if to.0 < r.x || to.1 < r.y || to.0 >= r.x + r.w || to.1 >= r.y + r.h {
+        return Err(Refusal::new("outside", "drags end inside the same window"));
+    }
+    aim(window, from.0, from.1)?;
+    let (down, up) = match button {
+        Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    };
+    send(&[mouse(down, 0, 0, 0)])?;
+    // Many apps start a drag only after the pointer has been down a moment.
+    std::thread::sleep(Duration::from_millis(80));
+    let mut result = Ok("drag");
+    for step in 1..=DRAG_STEPS {
+        if !in_front(window) {
+            result = Err(Refusal::new(
+                "interrupted",
+                "another window came to the front during the drag",
+            ));
+            break;
+        }
+        let x = from.0 + (to.0 - from.0) * step / DRAG_STEPS;
+        let y = from.1 + (to.1 - from.1) * step / DRAG_STEPS;
+        if let Err(e) = move_to(x, y) {
+            result = Err(e);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    std::thread::sleep(Duration::from_millis(40));
+    // Always let go, even when interrupted.
+    send(&[mouse(up, 0, 0, 0)])?;
+    result
 }

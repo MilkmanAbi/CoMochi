@@ -75,6 +75,18 @@ impl Elements for UiaElements {
     fn invoke(&self, handle: u32, action: &str, rules: InputRules) -> Acted {
         act::invoke(self.get(handle)?, self.window, action, rules)
     }
+    fn reveal(&self, handle: u32) -> Option<comochi_core::Rect> {
+        act::reveal(self.get(handle).ok()?)
+    }
+    fn tab_to(&self, handle: u32, estimate: i32, rules: InputRules) -> Result<i32, Refusal> {
+        act::tab_to(
+            self.automation(),
+            self.get(handle)?,
+            self.window,
+            estimate,
+            rules,
+        )
+    }
 }
 
 /// A period of control: holds the notice, the stop key and the display.
@@ -164,6 +176,9 @@ impl Platform for WindowsPlatform {
     }
     fn key(&mut self, id: WindowId, combo: &str, rules: InputRules) -> Acted {
         act::key(self.walker.automation(), win::handle(id), combo, rules)
+    }
+    fn gesture(&mut self, id: WindowId, gesture: &Gesture, rules: InputRules) -> Acted {
+        act::gesture(win::handle(id), gesture, rules)
     }
     fn capture(&mut self, id: WindowId) -> Result<Shot, String> {
         capture::window(win::handle(id))

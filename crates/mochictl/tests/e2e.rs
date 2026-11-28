@@ -677,6 +677,131 @@ fn the_worker_serves_its_parent_and_leaves_with_it() {
     }
 }
 
+/// The size of the picture in a `look` reply, `w1 300x200`.
+fn picture_size(note: &str) -> (u32, u32) {
+    let size = note.split_whitespace().nth(1).expect("a size");
+    let (w, h) = size.split_once('x').expect("WxH");
+    (w.parse().unwrap(), h.parse().unwrap())
+}
+
+/// The middle of an element, as a pixel target: crop a picture to it.
+fn middle_of(mcp: &mut Mcp, w: u64, r: u64) -> String {
+    let (note, error, _) = mcp.call("look", json!({"w": w, "at": r}));
+    assert!(!error, "{note}");
+    let (pw, ph) = picture_size(&note);
+    format!("@{},{}", pw / 2, ph / 2)
+}
+
+#[test]
+fn background_wheel_and_tab_reach_classic_controls() {
+    let home = Home::quiet("keyboard");
+    let fixture = Fixture::start(&home, "keyboard");
+    let mut mcp = Mcp::start(&home);
+    let w = fixture.number(&mcp.ok("apps", json!({})));
+    let state = mcp.ok("state", json!({"w": w}));
+    let pad = find(&state, "button \"Pad\"");
+    let apply = find(&state, "button \"Apply\"");
+
+    let order = mcp.ok("state", json!({"w": w, "tabs": true}));
+    println!("--- tab order\n{order}");
+    assert!(order.contains("button \"Apply\""), "{order}");
+    assert!(!order.contains("\"Disabled\""), "{order}");
+
+    let at = middle_of(&mut mcp, w, pad);
+    mcp.ok(
+        "act",
+        json!({"w": w, "steps": [format!("scroll {at} down")]}),
+    );
+    fixture.expect("pad:wheel -120");
+    mcp.refused(
+        "act",
+        json!({"w": w, "steps": [format!("drag {pad} {apply}")]}),
+        "needs_foreground",
+    );
+
+    let result = mcp.ok(
+        "act",
+        json!({"w": w, "steps": [format!("tab {apply}"), "key space"]}),
+    );
+    println!("--- tab\n{result}");
+    assert!(result.contains("tab+"), "{result}");
+    fixture.expect("apply:");
+    fixture.assert_not_foreground("tabbing in the background");
+}
+
+/// Drags, hovering and finger gestures, with the real pointer and touch
+/// injection, on the test app's pad only.
+#[test]
+fn gestures_with_real_input() {
+    if std::env::var_os("COMOCHI_REAL_INPUT").is_none() {
+        eprintln!("skipped: set COMOCHI_REAL_INPUT=1 to use the real mouse and keyboard");
+        return;
+    }
+    let home = Home::new(
+        "gestures",
+        json!({"approval": "allow", "only": ["comochi-testapp"]}),
+    );
+    let fixture = Fixture::start(&home, "gestures");
+    let mut mcp = Mcp::start(&home);
+    let w = fixture.number(&mcp.ok("apps", json!({})));
+    let state = mcp.ok("state", json!({"w": w}));
+    let pad = find(&state, "button \"Pad\"");
+    let apply = find(&state, "button \"Apply\"");
+    let open = find(&state, "button \"Open dialog\"");
+
+    let tabbed = mcp.ok(
+        "act",
+        json!({"w": w, "steps": [format!("tab {open}"), format!("tab {apply}")]}),
+    );
+    println!("--- tab\n{tabbed}");
+    assert!(tabbed.contains("tab-"), "Shift+Tab back to Apply: {tabbed}");
+
+    let at = middle_of(&mut mcp, w, pad);
+    let (x, y) = at[1..].split_once(',').unwrap();
+    let (x, y): (i32, i32) = (x.parse().unwrap(), y.parse().unwrap());
+    let right = format!("@{},{}", x + 60, y);
+    for (steps, entry) in [
+        (vec![format!("scroll {at} up 1")], "pad:wheel 120"),
+        (vec![format!("hover {pad} 1")], "pad:hover"),
+        (vec![format!("drag {at} {right}")], "pad:drag"),
+        (vec![format!("tap {pad}")], "pad:touch fingers=1 moved=0,0"),
+        (
+            vec![format!("hold {pad} 1")],
+            "pad:touch fingers=1 moved=0,0 held=",
+        ),
+        (
+            vec![format!("swipe {pad} left 10 2")],
+            "pad:touch fingers=2 moved=-",
+        ),
+        (
+            vec![format!("pinch {pad} out 2")],
+            "pad:touch fingers=2 moved=-",
+        ),
+        (vec![format!("rotate {pad} 60")], "turn="),
+    ] {
+        let before = fixture.log().lines().count();
+        let result = mcp.ok("act", json!({"w": w, "steps": steps, "obs": "none"}));
+        let start = Instant::now();
+        loop {
+            let log = fixture.log();
+            let new: Vec<&str> = log.lines().skip(before).collect();
+            if new.iter().any(|l| l.contains(entry)) {
+                println!("{} -> {}", steps[0], new.join(" | "));
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{} did not log `{entry}`: {result}\n{}",
+                steps[0],
+                new.join("\n")
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let log = fixture.log();
+    let pinch = log.lines().rev().find(|l| l.contains("gap=")).unwrap();
+    println!("{pinch}");
+}
 /// Takeover mode with the real mouse and keyboard, on the test app only.
 #[test]
 fn takeover_uses_real_input() {

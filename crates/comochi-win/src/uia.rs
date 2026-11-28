@@ -43,6 +43,7 @@ const PROPERTIES: &[UIA_PROPERTY_ID] = &[
     UIA_SelectionItemIsSelectedPropertyId,
     UIA_ExpandCollapseExpandCollapseStatePropertyId,
     UIA_WindowIsModalPropertyId,
+    UIA_IsKeyboardFocusablePropertyId,
 ];
 
 pub struct Walker {
@@ -341,6 +342,10 @@ impl Walk {
         flags.set(Flags::FOCUSED, focused);
         let password = unsafe { element.CachedIsPassword() }.is_ok_and(|b| b.as_bool());
         flags.set(Flags::PASSWORD, password);
+        flags.set(
+            Flags::FOCUSABLE,
+            unsafe { element.CachedIsKeyboardFocusable() }.is_ok_and(|b| b.as_bool()),
+        );
         flags.set(
             Flags::MODAL,
             depth > 0 && flag(element, UIA_WindowIsModalPropertyId),

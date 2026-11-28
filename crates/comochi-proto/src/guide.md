@@ -26,6 +26,15 @@ type 'text'                type into whatever has focus
 set 4 'value'              replace a field's value
 key ctrl+s                 a key or shortcut (enter, tab, esc, f5, alt+f4 ...)
 scroll 7 down 2            two pages
+scroll @300,200 up 3       the wheel at a point of your last screenshot
+drag 3 @400,90             press on 3, move to that point, let go (add right)
+hover 3 [secs]             rest the pointer there (tooltips, hover menus)
+tap 3 [count]              finger tap; hold 3 [secs] presses and holds
+swipe 3 left [50] [2]      finger swipe across 50% of the window, 2 fingers
+pinch 3 out [2]            spread two fingers (zoom in); in closes them
+rotate 3 90                turn two fingers
+key tab*4                  press a key several times
+tab 9                      move keyboard focus to 9 with Tab or Shift+Tab
 invoke 5 expand            invoke | toggle | select | expand | collapse | focus
 invoke 5 show              scroll it into view
 wait idle                  until the app stops changing
@@ -48,6 +57,18 @@ mochictl look 1 --marks
 
 In a reply, `+` marks new lines, `~` changed, `-` removed; `hidden` lines sit
 behind a dialog and `back` means they returned.
+
+## Keyboard first
+
+Tab is often the cheapest way to reach a control. `state <w> --tabs` lists what
+Tab reaches, with the number of presses from where focus is (`+3`, `-1`).
+`tab 9` gets there and says how many presses it took; `key enter` or
+`key space` then uses it. The counts are estimates: some apps order Tab
+differently, so `tab` checks where focus lands.
+
+Drags, hovering and finger gestures use the real pointer: not in background
+mode. Gestures that would reach the Windows shell (screen-edge swipes,
+three- and four-finger touchpad gestures, the Windows key) are not offered.
 
 ## Web browsers and similar apps
 

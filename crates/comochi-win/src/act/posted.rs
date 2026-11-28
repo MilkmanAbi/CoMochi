@@ -6,14 +6,15 @@
 
 use super::keys::{is_extended, Combo};
 use crate::win;
-use comochi_core::platform::{Acted, Button, Refusal};
+use comochi_core::platform::{Acted, Button, Direction, Refusal};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_VSC};
 use windows::Win32::UI::WindowsAndMessaging::{
     ChildWindowFromPointEx, GetWindowLongW, PostMessageW, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE,
     CWP_SKIPTRANSPARENT, GWL_STYLE, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    WM_RBUTTONUP,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -180,6 +181,28 @@ pub fn key(window: HWND, combo: &Combo) -> Acted {
     post(target, WM_KEYDOWN, usize::from(combo.key), LPARAM(down))?;
     post(target, WM_KEYUP, usize::from(combo.key), LPARAM(up))?;
     Ok("postkey")
+}
+
+/// Wheel notches sent to whatever is under a screen point. Classic controls
+/// take them; others are refused.
+pub fn wheel(window: HWND, x: i32, y: i32, direction: Direction, notches: u32) -> Acted {
+    let target = deepest_child(window, x, y);
+    if let Some(reason) = ignored_by(window, target, Kind::Pointer) {
+        return Err(Refusal::new("needs_foreground", reason));
+    }
+    let (message, delta) = match direction {
+        Direction::Up => (WM_MOUSEWHEEL, 120),
+        Direction::Down => (WM_MOUSEWHEEL, -120),
+        Direction::Left => (WM_MOUSEHWHEEL, -120),
+        Direction::Right => (WM_MOUSEHWHEEL, 120),
+    };
+    // The wheel reports screen coordinates, unlike clicks.
+    let l = point_lparam(x, y);
+    let w = (delta as i16 as u16 as usize) << 16;
+    for _ in 0..notches.clamp(1, 100) {
+        post(target, message, w, l)?;
+    }
+    Ok("postwheel")
 }
 
 #[cfg(test)]

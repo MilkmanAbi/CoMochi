@@ -96,6 +96,7 @@ impl Engine {
             at: whole(&params["at"]).map(|r| r as u32),
             budget: whole(&params["budget"])
                 .map_or(DEFAULT_BUDGET, |b| b.clamp(100, 8000) as usize),
+            tabs: super::flag(&params["tabs"]).unwrap_or(false),
         };
         Ok(Reply::text(self.observe(
             &call.session,

@@ -6,14 +6,27 @@ use crate::platform::{Button, Direction};
 use serde_json::{json, Value};
 
 pub const MAX_WAIT_SECONDS: u64 = 20;
+/// Most presses of one key in one step.
+pub const MAX_REPEAT: u32 = 50;
 
-const OPS: &str = "ops: click type set key scroll invoke wait";
+const OPS: &str =
+    "ops: click type set key tab scroll drag hover tap hold swipe pinch rotate invoke wait";
 
-#[derive(Debug, PartialEq)]
+/// Where a step acts: an element, or a pixel of the last picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum At {
     Ref(u32),
     /// Pixels of the last screenshot.
     Pixel(f64, f64),
+}
+
+impl At {
+    pub fn reference(self) -> Option<u32> {
+        match self {
+            At::Ref(r) => Some(r),
+            At::Pixel(..) => None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -40,11 +53,51 @@ pub enum Step {
     },
     Key {
         combo: String,
+        times: u32,
+    },
+    /// Moves keyboard focus to an element with Tab or Shift+Tab.
+    Tab {
+        target: u32,
     },
     Scroll {
-        target: u32,
+        at: At,
         direction: Direction,
         pages: u32,
+    },
+    Drag {
+        from: At,
+        to: At,
+        button: Button,
+    },
+    Hover {
+        at: At,
+        millis: u32,
+    },
+    /// Finger taps.
+    Tap {
+        at: At,
+        count: u32,
+    },
+    /// Finger pressed and held: a right click on touch screens.
+    Hold {
+        at: At,
+        millis: u32,
+    },
+    Swipe {
+        at: At,
+        direction: Direction,
+        /// Of the window's size in that direction.
+        percent: u32,
+        fingers: u32,
+    },
+    /// Two fingers; above 1 spreads them (zooms in), below 1 closes them.
+    Pinch {
+        at: At,
+        scale: f64,
+    },
+    Rotate {
+        at: At,
+        degrees: f64,
     },
     Invoke {
         target: u32,
@@ -63,11 +116,41 @@ pub fn whole(value: &Value) -> Option<u64> {
         .or_else(|| value.as_str()?.trim().parse().ok())
 }
 
-fn real(value: &Value) -> Option<f64> {
+pub(crate) fn real(value: &Value) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_str()?.trim().parse().ok())
         .filter(|n| n.is_finite())
+}
+
+/// An element ref, `@x,y` or `[x,y]`.
+pub(crate) fn place(value: Option<&Value>) -> Option<Result<At, String>> {
+    Some(match value? {
+        Value::Array(p) => match (p.first().and_then(real), p.get(1).and_then(real)) {
+            (Some(x), Some(y)) => Ok(At::Pixel(x, y)),
+            _ => Err("a pixel target is [x,y]".into()),
+        },
+        Value::String(s) if s.trim_start().starts_with('@') => pixel(s),
+        other => whole(other)
+            .and_then(|r| u32::try_from(r).ok())
+            .map(At::Ref)
+            .ok_or_else(|| "a target is a ref number or @x,y".into()),
+    })
+}
+
+pub(crate) fn direction(value: Option<&Value>, default: Direction) -> Result<Direction, String> {
+    match value.and_then(Value::as_str) {
+        None => Ok(default),
+        Some("up") => Ok(Direction::Up),
+        Some("down") => Ok(Direction::Down),
+        Some("left") => Ok(Direction::Left),
+        Some("right") => Ok(Direction::Right),
+        Some(other) => Err(format!("unknown direction {other}")),
+    }
+}
+
+fn seconds_as_millis(value: Option<&Value>, default: f64, low: f64, high: f64) -> u32 {
+    (value.and_then(real).unwrap_or(default).clamp(low, high) * 1000.0).round() as u32
 }
 
 impl Step {
@@ -88,40 +171,34 @@ impl Step {
                 .and_then(|r| u32::try_from(r).ok())
                 .ok_or_else(|| format!("{op} needs a ref number"))
         };
+        let target =
+            |i: usize| place(arg(i)).unwrap_or_else(|| Err(format!("{op} needs a target")));
         let text = |i: usize| match arg(i) {
             Some(Value::String(s)) => Ok(s.clone()),
             Some(Value::Number(n)) => Ok(n.to_string()),
             _ => Err(format!("{op} needs text")),
         };
         let most = match op {
-            "click" | "scroll" | "wait" => 4,
-            "type" | "set" | "invoke" => 3,
-            "key" => 2,
+            "swipe" => 5,
+            "click" | "scroll" | "wait" | "drag" | "pinch" => 4,
+            "type" | "set" | "invoke" | "hover" | "tap" | "hold" | "rotate" => 3,
+            "key" | "tab" => 2,
             _ => return Err(OPS.into()),
         };
         if list.len() > most {
             return Err(format!("too many values for {op}"));
         }
+        let button = |i: usize| match arg(i).and_then(Value::as_str) {
+            None | Some("left") => Ok(Button::Left),
+            Some("right") => Ok(Button::Right),
+            Some(other) => Err(format!("unknown button {other}")),
+        };
         Ok(match op {
-            "click" => {
-                let at = match arg(1) {
-                    Some(Value::Array(p)) => {
-                        match (p.first().and_then(real), p.get(1).and_then(real)) {
-                            (Some(x), Some(y)) => At::Pixel(x, y),
-                            _ => return Err("a pixel target is [x,y]".into()),
-                        }
-                    }
-                    Some(Value::String(s)) if s.starts_with('@') => pixel(s)?,
-                    _ => At::Ref(reference(1)?),
-                };
-                let button = match arg(2).and_then(Value::as_str) {
-                    None | Some("left") => Button::Left,
-                    Some("right") => Button::Right,
-                    Some(other) => return Err(format!("unknown button {other}")),
-                };
-                let count = arg(3).and_then(whole).unwrap_or(1).clamp(1, 3) as u32;
-                Step::Click { at, button, count }
-            }
+            "click" => Step::Click {
+                at: target(1)?,
+                button: button(2)?,
+                count: arg(3).and_then(whole).unwrap_or(1).clamp(1, 3) as u32,
+            },
             "type" => {
                 if list.len() == 2 {
                     Step::Type {
@@ -144,17 +221,69 @@ impl Step {
                 target: reference(1)?,
                 value: text(2)?,
             },
-            "key" => Step::Key { combo: text(1)? },
-            "scroll" => Step::Scroll {
+            "key" => {
+                let combo = text(1)?;
+                // `tab*5` presses Tab five times.
+                match combo
+                    .rsplit_once('*')
+                    .map(|(k, n)| (k, n.trim().parse::<u32>()))
+                {
+                    Some((key, Ok(times))) if !key.is_empty() => Step::Key {
+                        combo: key.trim().to_string(),
+                        times: times.clamp(1, MAX_REPEAT),
+                    },
+                    _ => Step::Key { combo, times: 1 },
+                }
+            }
+            "tab" => Step::Tab {
                 target: reference(1)?,
-                direction: match arg(2).and_then(Value::as_str) {
-                    Some("up") => Direction::Up,
-                    None | Some("down") => Direction::Down,
-                    Some("left") => Direction::Left,
-                    Some("right") => Direction::Right,
-                    Some(other) => return Err(format!("unknown direction {other}")),
-                },
+            },
+            "scroll" => Step::Scroll {
+                at: target(1)?,
+                direction: direction(arg(2), Direction::Down)?,
                 pages: arg(3).and_then(whole).unwrap_or(1).clamp(1, 50) as u32,
+            },
+            "drag" => Step::Drag {
+                from: target(1)?,
+                to: target(2)?,
+                button: button(3)?,
+            },
+            "hover" => Step::Hover {
+                at: target(1)?,
+                millis: seconds_as_millis(arg(2), 1.0, 0.2, 5.0),
+            },
+            "tap" => Step::Tap {
+                at: target(1)?,
+                count: arg(2).and_then(whole).unwrap_or(1).clamp(1, 3) as u32,
+            },
+            "hold" => Step::Hold {
+                at: target(1)?,
+                millis: seconds_as_millis(arg(2), 1.0, 0.3, 5.0),
+            },
+            "swipe" => Step::Swipe {
+                at: target(1)?,
+                direction: direction(arg(2), Direction::Left)?,
+                percent: arg(3).and_then(whole).unwrap_or(40).clamp(5, 90) as u32,
+                fingers: arg(4).and_then(whole).unwrap_or(1).clamp(1, 4) as u32,
+            },
+            "pinch" => {
+                let factor = arg(3).and_then(real).unwrap_or(2.0).clamp(1.1, 5.0);
+                let scale = match arg(2).and_then(Value::as_str) {
+                    None | Some("out") => factor,
+                    Some("in") => 1.0 / factor,
+                    Some(other) => return Err(format!("pinch is in or out, not {other}")),
+                };
+                Step::Pinch {
+                    at: target(1)?,
+                    scale,
+                }
+            }
+            "rotate" => Step::Rotate {
+                at: target(1)?,
+                degrees: arg(2)
+                    .and_then(real)
+                    .ok_or("rotate needs degrees")?
+                    .clamp(-360.0, 360.0),
             },
             "invoke" => Step::Invoke {
                 target: reference(1)?,
@@ -185,26 +314,56 @@ impl Step {
             Step::Type { .. } => "type",
             Step::Set { .. } => "set",
             Step::Key { .. } => "key",
+            Step::Tab { .. } => "tab",
             Step::Scroll { .. } => "scroll",
+            Step::Drag { .. } => "drag",
+            Step::Hover { .. } => "hover",
+            Step::Tap { .. } => "tap",
+            Step::Hold { .. } => "hold",
+            Step::Swipe { .. } => "swipe",
+            Step::Pinch { .. } => "pinch",
+            Step::Rotate { .. } => "rotate",
             Step::Invoke { .. } => "invoke",
             Step::Wait { .. } => "wait",
         }
     }
 
-    /// The ref this step needs, if any.
+    /// The (first) ref this step needs, if any.
     pub fn target(&self) -> Option<u32> {
         match self {
-            Step::Click { at: At::Ref(r), .. } => Some(*r),
+            Step::Click { at, .. }
+            | Step::Scroll { at, .. }
+            | Step::Hover { at, .. }
+            | Step::Tap { at, .. }
+            | Step::Hold { at, .. }
+            | Step::Swipe { at, .. }
+            | Step::Pinch { at, .. }
+            | Step::Rotate { at, .. } => at.reference(),
+            Step::Drag { from, to, .. } => from.reference().or(to.reference()),
             Step::Type { target, .. } => *target,
-            Step::Set { target, .. }
-            | Step::Scroll { target, .. }
-            | Step::Invoke { target, .. } => Some(*target),
+            Step::Set { target, .. } | Step::Tab { target } | Step::Invoke { target, .. } => {
+                Some(*target)
+            }
             Step::Wait {
                 condition: Condition::Gone(r),
                 ..
             } => Some(*r),
             _ => None,
         }
+    }
+
+    /// Steps that need the real pointer or a finger, so the window in front.
+    pub fn needs_real_input(&self) -> bool {
+        matches!(
+            self,
+            Step::Drag { .. }
+                | Step::Hover { .. }
+                | Step::Tap { .. }
+                | Step::Hold { .. }
+                | Step::Swipe { .. }
+                | Step::Pinch { .. }
+                | Step::Rotate { .. }
+        )
     }
 
     /// For failure messages, without repeating any typed text.
@@ -216,9 +375,10 @@ impl Step {
     }
 }
 
-fn pixel(text: &str) -> Result<At, String> {
+pub(crate) fn pixel(text: &str) -> Result<At, String> {
     let bad = || "a pixel target is @x,y".to_string();
     let (x, y) = text
+        .trim()
         .trim_start_matches('@')
         .split_once(',')
         .ok_or_else(bad)?;
@@ -227,9 +387,8 @@ fn pixel(text: &str) -> Result<At, String> {
         _ => Err(bad()),
     }
 }
-
 /// The first word, and what follows it.
-fn split_word(text: &str) -> (&str, &str) {
+pub(crate) fn split_word(text: &str) -> (&str, &str) {
     let text = text.trim_start();
     match text.split_once(char::is_whitespace) {
         Some((word, rest)) => (word, rest.trim_start()),
@@ -240,7 +399,7 @@ fn split_word(text: &str) -> (&str, &str) {
 /// Free text exactly as written, so Windows paths and quotes inside it survive.
 /// One pair of outer quotes is removed; there are no escapes. Line breaks and
 /// tabs need the array form.
-fn literal(text: &str) -> Result<&str, String> {
+pub(crate) fn literal(text: &str) -> Result<&str, String> {
     match text.chars().next() {
         Some(quote @ ('\'' | '"')) => text[1..]
             .strip_suffix(quote)
@@ -332,6 +491,23 @@ mod tests {
             ("type - 'hi'", json!(["type", null, "hi"])),
             ("set 4 'a \"b\" c'", json!(["set", 4, "a \"b\" c"])),
             ("key ctrl+s", json!(["key", "ctrl+s"])),
+            ("key tab*5", json!(["key", "tab*5"])),
+            ("tab 12", json!(["tab", 12])),
+            (
+                "scroll @300,200 up 3",
+                json!(["scroll", [300, 200], "up", 3]),
+            ),
+            ("drag 3 @400,200", json!(["drag", 3, [400, 200]])),
+            (
+                "drag @1,2 @3,4 right",
+                json!(["drag", [1, 2], [3, 4], "right"]),
+            ),
+            ("hover 7 2", json!(["hover", 7, 2])),
+            ("tap @10,20 2", json!(["tap", [10, 20], 2])),
+            ("hold 4 1.5", json!(["hold", 4, 1.5])),
+            ("swipe 4 left 60 2", json!(["swipe", 4, "left", 60, 2])),
+            ("pinch @50,50 in 3", json!(["pinch", [50, 50], "in", 3])),
+            ("rotate 4 -90", json!(["rotate", 4, -90])),
             ("scroll 7 down 2", json!(["scroll", 7, "down", 2])),
             ("invoke 5 expand", json!(["invoke", 5, "expand"])),
             (
@@ -384,6 +560,55 @@ mod tests {
     }
 
     #[test]
+    fn repeats_gestures_and_their_limits() {
+        assert_eq!(
+            parse("key tab*5"),
+            Step::Key {
+                combo: "tab".into(),
+                times: 5
+            }
+        );
+        assert_eq!(
+            parse("key shift+tab * 500"),
+            Step::Key {
+                combo: "shift+tab".into(),
+                times: MAX_REPEAT
+            }
+        );
+        assert_eq!(
+            parse("key *"),
+            Step::Key {
+                combo: "*".into(),
+                times: 1
+            }
+        );
+        assert_eq!(
+            parse("pinch 3"),
+            Step::Pinch {
+                at: At::Ref(3),
+                scale: 2.0
+            }
+        );
+        assert_eq!(
+            parse("pinch 3 in 4"),
+            Step::Pinch {
+                at: At::Ref(3),
+                scale: 0.25
+            }
+        );
+        assert_eq!(
+            parse("hold 3 60"),
+            Step::Hold {
+                at: At::Ref(3),
+                millis: 5000
+            }
+        );
+        assert_eq!(parse("drag @1,2 9").target(), Some(9));
+        assert!(parse("swipe 2").needs_real_input());
+        assert!(!parse("scroll 2").needs_real_input());
+    }
+
+    #[test]
     fn quoted_numbers_from_agents_are_accepted() {
         assert_eq!(
             Step::parse(&json!(["click", "3"])).unwrap(),
@@ -402,6 +627,11 @@ mod tests {
             "type 3 'unclosed",
             "wait soon",
             "click 1 middle",
+            "drag 3",
+            "tab @1,2",
+            "pinch 3 sideways",
+            "rotate 3",
+            "swipe 3 diagonal",
         ] {
             assert!(Step::parse(&json!(bad)).is_err(), "{bad}");
         }

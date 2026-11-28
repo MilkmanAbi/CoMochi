@@ -5,7 +5,7 @@ use comochi_core::approval::{Answer, Prompt, Question};
 use comochi_core::awake::{Power, PowerStatus, Setting, Values};
 use comochi_core::platform::*;
 use comochi_core::separate::SeparateDesktop;
-use comochi_core::{Actions, Backends, Engine, Node, Rect, Role, Setup};
+use comochi_core::{Actions, Backends, Engine, Flags, Node, Rect, Role, Setup};
 use comochi_proto::{Request, Response};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -140,6 +140,18 @@ impl Elements for Controls {
     fn invoke(&self, handle: u32, action: &str, rules: InputRules) -> Acted {
         acted(&self.0, format!("invoke {handle} {action}"), rules)
     }
+    fn reveal(&self, handle: u32) -> Option<Rect> {
+        Some(Rect {
+            x: 10 + 100 * handle as i32,
+            y: 10,
+            w: 20,
+            h: 10,
+        })
+    }
+    fn tab_to(&self, handle: u32, estimate: i32, rules: InputRules) -> Result<i32, Refusal> {
+        acted(&self.0, format!("tab {handle} est={estimate}"), rules)?;
+        Ok(estimate)
+    }
 }
 
 struct Still;
@@ -199,10 +211,14 @@ impl Platform for Screen {
         };
         let mut edit = part(Role::Edit, "Name", 0, Actions::VALUE);
         edit.value = Some(w.value.clone());
+        edit.flags = Flags::FOCUSABLE | Flags::FOCUSED;
         let mut root = Node::new(Role::Window, "Form");
         root.children = vec![
             edit,
-            part(Role::Button, "Apply", 1, Actions::INVOKE),
+            Node {
+                flags: Flags::FOCUSABLE,
+                ..part(Role::Button, "Apply", 1, Actions::INVOKE)
+            },
             part(Role::Text, &w.status, 2, Actions::default()),
         ];
         Ok(Reading {
@@ -236,6 +252,9 @@ impl Platform for Screen {
     }
     fn key(&mut self, _: WindowId, combo: &str, rules: InputRules) -> Acted {
         acted(&self.0, format!("key {combo}"), rules)
+    }
+    fn gesture(&mut self, _: WindowId, gesture: &Gesture, rules: InputRules) -> Acted {
+        acted(&self.0, format!("{gesture:?}"), rules)
     }
     fn capture(&mut self, _: WindowId) -> Result<Shot, String> {
         Ok(Shot {
@@ -830,4 +849,79 @@ fn an_engine_starts_on_broken_settings_and_follows_them_once_fixed() {
     std::fs::write(&file, r#"{"mode":"background"}"#).unwrap();
     let mode = rig.ok("mode", json!({}));
     assert!(mode.starts_with("mode background"), "{mode}");
+}
+
+#[test]
+fn gestures_reach_points_inside_the_window_with_real_input_only() {
+    let mut rig = Rig::new("gestures", allow());
+    rig.read_form();
+    rig.ok("look", json!({"w": 1}));
+    rig.log();
+    let text = rig.ok(
+        "act",
+        json!({"w": 1, "steps": [
+            "drag 1 2", "scroll @100,50 down 2", "pinch 2 in 2", "swipe 1 left 50", "hold 2 2"
+        ], "obs": "none"}),
+    );
+    assert!(text.starts_with("ok 5/5"), "{text}");
+    let log = rig.log().join("\n");
+    // Element centres, a picture pixel, and half the window''s width.
+    for wanted in [
+        "Drag { from: (20, 15), to: (120, 15), button: Left } real",
+        "Wheel { at: (100, 50), direction: Down, notches: 10 } real",
+        "Pinch { at: (120, 15), scale: 0.5 } real",
+        "Swipe { at: (20, 15), by: (-200, 0), fingers: 1 } real",
+        "Hold { at: (120, 15), millis: 2000 } real",
+    ] {
+        assert!(log.contains(wanted), "{wanted}\n{log}");
+    }
+    rig.fails("act", json!({"w": 1, "steps": ["tap @900,50"]}), "outside");
+
+    let mut quiet = Rig::new(
+        "gestures-bg",
+        json!({"approval": "allow", "mode": "background"}),
+    );
+    quiet.read_form();
+    quiet.ok("look", json!({"w": 1}));
+    quiet.log();
+    quiet.fails(
+        "act",
+        json!({"w": 1, "steps": ["drag 1 2"]}),
+        "needs_foreground",
+    );
+    // The wheel may still be posted.
+    quiet.ok(
+        "act",
+        json!({"w": 1, "steps": ["scroll @10,10 up"], "obs": "none"}),
+    );
+    let log = quiet.log().join("\n");
+    assert!(!log.contains("Drag"), "{log}");
+    assert!(
+        log.contains("Wheel { at: (10, 10), direction: Up, notches: 5 } quiet"),
+        "{log}"
+    );
+}
+
+#[test]
+fn tab_is_estimated_from_the_order_and_keys_repeat() {
+    let mut rig = Rig::new("tabs", allow());
+    rig.read_form();
+    let order = rig.ok("state", json!({"w": 1, "tabs": true}));
+    assert!(order.contains("Tab order"), "{order}");
+    assert!(order.contains("+0 1 edit \"Name\""), "{order}");
+    assert!(order.contains("+1 2 button \"Apply\""), "{order}");
+    assert!(!order.contains("text"), "{order}");
+    rig.log();
+    let text = rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["tab 2", "key tab*3"], "obs": "none"}),
+    );
+    assert!(text.starts_with("ok 2/2 tab+1,mockx3"), "{text}");
+    let log = rig.log();
+    assert!(log.contains(&"tab 1 est=1 real".to_string()), "{log:?}");
+    assert_eq!(
+        log.iter().filter(|l| *l == "key tab real").count(),
+        3,
+        "{log:?}"
+    );
 }
