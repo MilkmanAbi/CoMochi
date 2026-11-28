@@ -27,7 +27,9 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let home = || paths::home().ok_or_else(|| "no data folder (LOCALAPPDATA)".to_string());
     let result = match args.as_slice() {
-        [] => home().and_then(|home| {
+        // Windows adds -Embedding when it starts the daemon for a button
+        // pressed on a notification.
+        [] | ["-Embedding" | "/Embedding"] => home().and_then(|home| {
             logging::to_file(&home, "mochid.log");
             daemon::serve(home, Role::Main)
         }),

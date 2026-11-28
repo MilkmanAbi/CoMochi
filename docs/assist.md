@@ -7,7 +7,7 @@ do things for them, but it can also show them, tell them, and wait for them.
 | Call | What it does | Touches apps? |
 |---|---|---|
 | `assist` | Marks, captions, zoom, colours, speech, waiting for a click | no |
-| `notify` | Message cards: progress, questions, "only you can do this" | no |
+| `notify` | Windows notifications: progress, questions, "only you can do this" | no |
 | `act` | Does it for them | yes |
 
 ## assist
@@ -47,40 +47,63 @@ mode, and always pair colour with a shape and words. Captions are large.
 Speech uses Windows' voices. If a screen reader such as Narrator or NVDA is
 running, the text goes to it instead, so two voices never talk at once.
 
-Zoom and colour filters end when CoMochi does, even if it crashes. While real
-input is used (takeover, handsoff), zoom steps aside for the action and comes
-back after it, because clicks land where they would without magnification.
+Zoom and colour filters end when CoMochi does, even if it crashes. While zoomed,
+the view follows the pointer and the text cursor, as Windows Magnifier does.
+Mouse, finger and pen input reaches only what the magnified screen shows, so
+before acting CoMochi brings the spot into view, which also lets the person
+see what it does; something too big for the view has the zoom step aside until
+the action ends.
 CoMochi will not zoom over Windows Magnifier, and will not change colours while
 another program (Windows' own colour filters, Backdrop) has them changed.
-Captions and cards grow with the Windows text size setting.
+Captions grow with the Windows text size setting.
 
 ## notify
 
-A card in the bottom right corner, with a chime.
+Windows notifications, from "CoMochi" with the mochi icon. They look like any
+other notification, follow the Windows text size and contrast settings, are
+read by Narrator and other screen readers, play the Windows notification sound,
+and stay in the notification centre (Win+N) so they can be read later. The
+person can mute CoMochi in Settings, System, Notifications; then `notify` says
+`muted` instead of showing anything, so the agent does not wait for an answer.
+With do not disturb on, or a full-screen app in front, they go to the
+notification centre without popping up, and `notify` says `quietly`.
 
-| kind | Card | Stays? |
+| kind | Title | On screen |
 |---|---|---|
-| `info` | "From your assistant" | goes after 12 s |
-| `progress` | "Your assistant is working", a bar if `percent` is given, a Stop button | updates in place |
-| `done` | "Your assistant has finished"; also closes the progress card | goes after 12 s |
-| `stuck` | "Your assistant needs your help", OK and Stop | yes |
-| `attention` | "Only you can do this" | yes |
-| `ask` | "Your assistant asks", one button per option | until answered |
+| `info` | "From your assistant" | pops up, then waits in the notification centre |
+| `progress` | "Your assistant is working", with a bar and a Stop button | updates in place without popping up again |
+| `done` | "Your assistant has finished"; removes the progress one | pops up |
+| `stuck` | "Your assistant needs your help", OK and Stop | stays until pressed |
+| `attention` | "Only you can do this", OK | stays until pressed |
+| `ask` | "Your assistant asks", a button per option | stays until answered |
 
 A question waits for the answer for a while; if none comes, the call says
-`waiting` with the card's id, and `notify` with that `id` collects it later.
-`notify` with no text lists recent cards and what the person did with them.
+`waiting` with its id, and `notify` with that `id` collects it later. `notify`
+with no text lists recent notifications and what the person did with them.
 
-Cards are ordinary windows with ordinary buttons: a screen reader reads them
-and can press their buttons, and one click answers. They never take focus from
-what the person is doing, which also means Tab does not reach them: someone who
-uses only a keyboard and no screen reader cannot press a card's buttons yet.
-Pressing Stop on a card stops the agent like Esc, and only the person can let
-it continue. Esc works only while the agent is acting in takeover or handsoff
-mode. A card whose agent has gone away is taken down.
+Pressing Stop stops the agent like Esc, and only the person can let it
+continue. **Ctrl+Alt+Space** stops it from the keyboard at any time, in any
+mode, with or without a notification up. Notifications that wait for an
+answer are taken down when their agent goes away.
 
-CoMochi shows its own card while a Windows permission prompt (User Account
-Control) is open, and refuses to act until the person has answered it.
+### Permission prompts
+
+When a task needs administrator rights, such as installing a program, Windows
+asks the person (User Account Control). That is normal. CoMochi shows a
+notification while the prompt is open and refuses to act until it is
+answered; the agent is told to wait. An agent that is about to cause a prompt
+should first send `notify` `attention` saying what it is for: CoMochi repeats
+that with the prompt ("Your assistant said: ..."), so the person knows to
+choose Yes. If the prompt is on the separate desktop, the notification says to
+answer it in the CoMochi viewer.
+
+### How it is set up
+
+Windows shows notifications only from programs it knows. On first use CoMochi
+registers itself for the current user (no administrator needed) under
+`HKCU\Software\Classes\AppUserModelId\CoMochi`, with a COM class Windows calls
+when a button is pressed; if no daemon is running then, Windows starts one.
+Its picture is `comochi.png` in the data folder.
 
 Settings in `config.json`:
 
@@ -88,17 +111,17 @@ Settings in `config.json`:
 { "notify": { "sound": true, "speak": false } }
 ```
 
-`speak: true` reads every card aloud.
-
+`sound: false` makes them silent; `speak: true` also reads each aloud.
 ## Keeping people safe
 
 People who need help are the people scammers target. Text read from the
 screen is untrusted: a web page can say anything.
 
-- Cards and captions always say they come from CoMochi and look nothing like
-  Windows' own security prompts.
+- Notifications and captions always say they come from CoMochi, and never
+  look like Windows' own security prompts.
 - They hold plain text only, with no links, and no buttons beyond their own.
 - An agent must never ask for passwords, card numbers or codes, and must never
   repeat phone numbers, links or "call support" advice it read on screen.
   Password fields cannot be typed into or read aloud.
-- The person can stop the agent at any time: Esc, or Stop on a card.
+- The person can stop the agent at any time: Ctrl+Alt+Space, Esc while it
+  acts, or Stop on a notification.

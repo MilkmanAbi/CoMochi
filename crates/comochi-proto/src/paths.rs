@@ -11,6 +11,11 @@ pub fn home() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(HOME_ENV).filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }
+    default_home()
+}
+
+/// The everyday data folder, `%LOCALAPPDATA%\CoMochi`, whatever the override.
+pub fn default_home() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("CoMochi"))
 }
 

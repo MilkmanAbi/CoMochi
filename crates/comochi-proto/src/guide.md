@@ -33,6 +33,8 @@ tap 3 [count]              finger tap; hold 3 [secs] presses and holds
 swipe 3 left [50] [2]      finger swipe across 50% of the window, 2 fingers
 pinch 3 out [2]            spread two fingers (zoom in); in closes them
 rotate 3 90                turn two fingers
+draw 5 10,80 50,20 90,80   pen ink through points, % of 5's box; `|` lifts the pen
+                           (signatures, drawing apps); or @x,y picture points
 key tab*4                  press a key several times
 tab 9                      move keyboard focus to 9 with Tab or Shift+Tab
 invoke 5 expand            invoke | toggle | select | expand | collapse | focus
@@ -119,7 +121,12 @@ A failed call explains the rule, for example:
   `separate`.
 - `locked` - the screen is locked; real input waits for the user.
 - `in_use` - the user is working in that window.
-- `paused` / `stopped` - the user took over or pressed Esc. Ask before going on.
+- `paused` / `stopped` - the user took over, pressed Esc or Ctrl+Alt+Space, or
+  pressed Stop on a notification. Ask before going on.
+- `uac` - Windows is asking the user for permission. That is fine when the task
+  needs it (installing, changing settings): before you cause one, send `notify
+  attention` saying what it is for, and CoMochi shows that with the prompt. Then
+  wait for them.
 - `denied` - the user or the policy does not allow that app.
 - `waiting` - the user has a dialog to answer. Tell them, then retry.
 - `stale` - that element is gone; read again.

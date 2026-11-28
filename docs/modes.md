@@ -59,6 +59,9 @@ dialog, that the agent may continue. Reading still works.
 
 Esc sent by software does not count; only your keyboard does.
 
+Ctrl+Alt+Space stops the agent at any time, in every mode, and so does Stop on
+one of its notifications.
+
 ## Locking a mode
 
 In `config.json`:

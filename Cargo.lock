@@ -202,7 +202,9 @@ version = "0.2.0"
 dependencies = [
  "comochi-core",
  "comochi-proto",
+ "image",
  "windows",
+ "windows-core",
  "windows-numerics",
 ]
 
@@ -303,6 +305,7 @@ dependencies = [
  "comochi-ipc",
  "comochi-mcp",
  "comochi-proto",
+ "comochi-win",
  "serde_json",
  "windows",
 ]

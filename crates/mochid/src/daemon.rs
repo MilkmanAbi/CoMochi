@@ -139,7 +139,7 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
             power: Box::new(WindowsPower::new()),
             separate,
             prompt,
-            presenter: Box::new(WindowsPresenter::new()),
+            presenter: Box::new(WindowsPresenter::new(&home)),
         },
         Setup {
             home: home.clone(),

@@ -10,10 +10,16 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 const MAX_OPTION: usize = 40;
-pub(super) const UAC: &str = "uac: a Windows permission prompt is open and only the user can \
-answer it; tell them, then try again";
-const UAC_NOTICE: &str = "Windows is showing a permission box (User Account Control). \
-Only you can answer it: read it carefully, then choose Yes or No.";
+pub(super) const UAC: &str = "uac: Windows is asking the user for permission (User Account \
+Control). That is normal when the task needs it, and CoMochi has told them. Wait for their answer \
+(wait idle, or check again shortly), then carry on";
+const UAC_NOTICE: &str = "Windows is asking for permission (User Account Control). Only you \
+can answer it. If it is for something you asked your assistant to do, choose Yes; if you are \
+not sure why it appeared, choose No.";
+const UAC_ELSEWHERE: &str = "Windows is asking for permission on your assistant's own desktop. \
+Open the CoMochi viewer from the tray to answer it.";
+/// How long an agent's note about a coming permission prompt counts.
+const REASON_FOR: Duration = Duration::from_secs(180);
 
 fn describe(answer: &Option<Answer>) -> String {
     match answer {
@@ -70,10 +76,26 @@ impl Engine {
         let open = self.platform.secure_prompt();
         match (open, self.uac_notice) {
             (true, None) => {
+                // The agent may have said what the prompt is for.
+                let reason = self
+                    .notices
+                    .entries
+                    .iter()
+                    .rev()
+                    .find(|e| {
+                        e.session != "comochi"
+                            && e.notice.kind == Kind::Attention
+                            && e.at.elapsed() < REASON_FOR
+                    })
+                    .map(|e| e.notice.text.clone());
+                let text = match reason {
+                    Some(reason) => format!("{UAC_NOTICE} Your assistant said: {reason}"),
+                    None => UAC_NOTICE.into(),
+                };
                 let notice = Notice {
                     id: 0,
                     kind: Kind::Attention,
-                    text: UAC_NOTICE.into(),
+                    text: clean(&text, MAX_TEXT),
                     percent: None,
                     options: Vec::new(),
                     sound: true,
@@ -89,6 +111,33 @@ impl Engine {
                 self.uac_notice = None;
             }
             _ => {}
+        }
+    }
+
+    /// A permission prompt on the separate desktop, which the person answers
+    /// through the viewer: tell them, once while it lasts.
+    pub(super) fn prompt_elsewhere(&mut self, response: &comochi_proto::Response) {
+        let asking = response.content.iter().any(|c| match c {
+            comochi_proto::Content::Text { text } => text.contains("uac:"),
+            _ => false,
+        });
+        let recent = self.notices.entries.iter().any(|e| {
+            e.session == "comochi" && e.notice.text == UAC_ELSEWHERE && e.at.elapsed() < REASON_FOR
+        });
+        if !asking || recent {
+            return;
+        }
+        let notice = Notice {
+            id: 0,
+            kind: Kind::Attention,
+            text: UAC_ELSEWHERE.into(),
+            percent: None,
+            options: Vec::new(),
+            sound: true,
+            speak: false,
+        };
+        if let Err(e) = self.show("comochi", notice, None) {
+            eprintln!("comochi: could not show a notice: {e}");
         }
     }
 
@@ -160,8 +209,20 @@ impl Engine {
                 self.notices.answer(progress, Answer::Dismissed);
             }
         }
+        let quiet = self.presenter.quiet().map(|why| {
+            format!(" quietly: {why}, so it went to the notification centre without popping up")
+        });
         if kind != Kind::Ask {
-            return Ok(Reply::text(format!("n{id} shown")));
+            return Ok(Reply::text(format!(
+                "n{id} shown{}",
+                quiet.unwrap_or_default()
+            )));
+        }
+        if let Some(quiet) = quiet {
+            return Err(format!(
+                "waiting: n{id} was shown{quiet}; the user may not see it soon. Call notify \
+                 with id {id} later"
+            ));
         }
         // A question waits a while for the person, then asks to be retried.
         let start = Instant::now();

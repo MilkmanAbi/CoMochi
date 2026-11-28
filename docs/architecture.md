@@ -14,7 +14,7 @@ you ──── tray ──> comochi-desktop ┘                 │
 |---|---|---|
 | `comochi-proto` | The API: messages, method names, modes, tool definitions, agent guide | nothing of ours |
 | `comochi-core` | The engine: UI text model, refs and deltas, steps, modes, policy, approvals, keep-awake rules, pictures, assist steps, notices. No OS code | proto |
-| `comochi-win` | Windows: windows, accessibility, input and touch, focus, overlays, cards, zoom, speech, dialogs, power, child sessions | core, proto |
+| `comochi-win` | Windows: windows, accessibility, input and touch, focus, overlays, notifications, zoom, speech, dialogs, power, child sessions | core, proto |
 | `comochi-ipc` | The pipe and starting the daemon | proto |
 | `comochi-mcp` | MCP protocol translation | proto |
 | `mochid` | The daemon and the separate desktop's management | core, win, ipc, proto |
@@ -102,18 +102,22 @@ Calls are carried out one at a time. In separate mode, `apps`, `state`, `look` a
   mode and needs no approval for the app; the rules stay simple.
 - **Rejected:** overlay steps inside `act` (they would be refused in background
   mode and mixed into the audit of actions).
-- **Safety:** cards and captions name CoMochi and carry no links; see
+- **Safety:** notifications and captions name CoMochi and carry no links; see
   [assist.md](assist.md).
 
-### Cards are real windows
+### Messages are Windows notifications
 
-- **Decision:** message cards are ordinary windows with ordinary buttons.
-- **Why:** screen readers can read and press them, and one click answers.
-- **Limit:** they never take focus, so Tab does not reach them.
-- **Rejected:** Windows toast notifications (an unpackaged program needs an
-  installed Start-menu shortcut for them); drawn-only cards (invisible to
-  screen readers).
-
+- **Decision:** `notify` uses ordinary Windows notifications, registered for the
+  current user with a COM class for their buttons.
+- **Why:** they look like the rest of Windows, follow its text size and
+  contrast, are read by screen readers, can be muted, and are kept in the
+  notification centre. Questions use the reminder style, which stays on screen.
+- **Rejected:** CoMochi's own windows (tried first: they looked out of place,
+  could not be muted or found later, and the keyboard could not reach them);
+  a Start-menu shortcut to register the app (more to install and remove).
+- **Limit:** muting and do not disturb are the person's choice; CoMochi tells
+  the agent rather than getting round them. Ctrl+Alt+Space stops the agent
+  whatever they are set to.
 ### Text first, pictures on request
 
 - **Decision:** windows are described as short lines with stable numbers, and

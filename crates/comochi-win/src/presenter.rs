@@ -3,12 +3,13 @@
 
 use crate::magnify::Magnifier;
 use crate::speech::Voice;
-use crate::{input, notice, overlay, sound};
-use comochi_core::notify::{Kind, Notice, Reply};
+use crate::{input, overlay, sound, toast};
+use comochi_core::notify::{Notice, Reply};
 use comochi_core::platform::Point;
 use comochi_core::present::{Chime, Colours, Overlay, Presenter};
 use comochi_core::Rect;
 use std::collections::HashSet;
+use std::path::Path;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -21,7 +22,10 @@ pub struct WindowsPresenter {
 }
 
 impl WindowsPresenter {
-    pub fn new() -> Self {
+    /// Registers CoMochi's notifications for this data folder; the stop
+    /// shortcut works from then on.
+    pub fn new(home: &Path) -> Self {
+        toast::start(home);
         WindowsPresenter::default()
     }
 }
@@ -57,27 +61,26 @@ impl Presenter for WindowsPresenter {
         }
         self.magnifier.reset();
         self.voice.hush();
+        toast::stop();
     }
     fn notify(&mut self, card: &Notice) -> Result<(), String> {
+        // Windows plays the notification sound, unless the person muted it.
+        toast::show(card)?;
         let fresh = self.shown.insert(card.id);
-        if fresh && card.sound {
-            sound::play(match card.kind {
-                Kind::Info | Kind::Progress => Chime::Info,
-                Kind::Done => Chime::Done,
-                Kind::Stuck | Kind::Attention | Kind::Ask => Chime::Attention,
-            });
-        }
         if fresh && card.speak {
             let _ = self
                 .voice
                 .say(&format!("{}. {}", card.kind.title(), card.text));
         }
-        notice::show(card)
+        Ok(())
     }
     fn dismiss(&mut self, id: u64) {
-        notice::dismiss(id);
+        toast::dismiss(id);
     }
     fn replies(&mut self) -> Vec<(u64, Reply)> {
-        notice::replies()
+        toast::replies()
+    }
+    fn quiet(&mut self) -> Option<String> {
+        toast::quiet().map(str::to_string)
     }
 }

@@ -79,6 +79,7 @@ choose it); only the latest 20 are kept.
 | `swipe 3 left [percent] [fingers]` | `["swipe", 3, "left", 40, 1]` (percent of the window) |
 | `pinch 3 out\|in [factor]` | `["pinch", 3, "out", 2]` (out spreads two fingers: zoom in) |
 | `rotate 3 90` | `["rotate", 3, 90]` |
+| `draw 5 10,50 90,50 \| 50,10 50,90` | `["draw", 5, "10,50", "90,50", "\|", "50,10", "50,90"]` (pen; percent of 5's box) |
 | `key tab*5` | `["key", "tab*5"]` (up to 50 presses) |
 | `tab 9` | `["tab", 9]` (focus by Tab or Shift+Tab; the reply says how many) |
 | `invoke 5 expand` | `["invoke", 5, "expand"]` (or `invoke`, `toggle`, `select`, `collapse`, `show`, `focus`) |
@@ -105,7 +106,10 @@ Windows key. These drive the Windows shell rather than an app, and could hide
 the person's work or switch desktops under them. Microsoft's list:
 [Touch gestures for Windows](https://support.microsoft.com/help/17209).
 
-Not yet offered: the pen (signatures, drawing apps).
+The pen: `draw 5 10,80 50,20 90,80 | 20,50 80,50` puts ink inside element 5,
+points in percent of its box, `|` lifting the pen between strokes; with `@x,y`
+points it draws on the last picture. Up to 120 points. Apps see a pen with
+pressure, so ink and signature boxes take it as handwriting.
 
 ## assist
 
@@ -115,7 +119,7 @@ Not yet offered: the pen (signatures, drawing apps).
 
 | Parameter | Meaning |
 |---|---|
-| `text` | Up to 300 characters. Without it: recent cards and replies |
+| `text` | Up to 300 characters. Without it: recent notifications and replies |
 | `kind` | `info` (default), `progress`, `done`, `stuck`, `attention`, `ask` |
 | `percent` | For progress |
 | `options` | Buttons for `ask`, 1 to 4 |
@@ -159,7 +163,7 @@ The text starts with, or contains, one of these words.
 | `needs_foreground` | Background mode cannot do this |
 | `in_use` | Background mode: the user is in that window |
 | `paused` | Hands-off: the user is using the machine |
-| `stopped` | The user pressed Esc |
+| `stopped` | The user pressed Esc, Ctrl+Alt+Space, or Stop on a notification |
 | `covered`, `foreground_denied` | Real input could not safely reach the window |
 | `locked` | The screen is locked, so real input cannot reach anything |
 | `password` | Password fields are the user's |
@@ -169,7 +173,8 @@ The text starts with, or contains, one of these words.
 | `off_screen` | `look` was asked to crop to something out of view |
 | `bad_key`, `bad_value`, `bad_action` | The step names something that does not exist |
 | `not_focusable`, `not_reached` | Tab cannot reach it, or did not within 60 presses |
-| `uac` | A Windows permission prompt is open; only the person can answer it |
+| `uac` | Windows is asking the person for permission; wait for their answer |
+| `muted` | The person turned CoMochi's notifications off |
 | `conflict` | Windows Magnifier or the Backdrop colour filter already does that |
 | `blocked`, `failed`, `interrupted` | Windows or the app did not accept it |
 | `closed` | The separate desktop is not open |

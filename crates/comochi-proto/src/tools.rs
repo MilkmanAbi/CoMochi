@@ -41,7 +41,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "act",
-            "description": "Run steps in order; stops at the first failure; returns what changed. Steps: \"click 3\", \"click @120,80 right\", \"click 3 left 2\" (double), \"type 4 'text'\", \"set 4 'value'\", \"key ctrl+s\", \"key tab*3\", \"tab 9\" (focus by Tab), \"scroll 7 down 2\", \"scroll @x,y up\", \"drag 3 @400,90\", \"hover 3\", \"tap 3\", \"hold 3\", \"swipe 3 left 50\" (% of window), \"pinch 3 out\", \"rotate 3 90\", \"invoke 5 expand|show\", \"wait idle\", \"wait text 'x' 10\", \"wait gone 3\". Targets are refs or @x,y pixels of the last look.",
+            "description": "Run steps in order; stops at the first failure; returns what changed. Steps: \"click 3\", \"click @120,80 right\", \"click 3 left 2\" (double), \"type 4 'text'\", \"set 4 'value'\", \"key ctrl+s\", \"key tab*3\", \"tab 9\" (focus by Tab), \"scroll 7 down 2\", \"scroll @x,y up\", \"drag 3 @400,90\", \"hover 3\", \"tap 3\", \"hold 3\", \"swipe 3 left 50\" (% of window), \"pinch 3 out\", \"rotate 3 90\", \"draw 5 10,50 90,50 | 50,10 50,90\" (pen strokes, % of 5's box; or @x,y points), \"invoke 5 expand|show\", \"wait idle\", \"wait text 'x' 10\", \"wait gone 3\". Targets are refs or @x,y pixels of the last look.",
             "inputSchema": {"type": "object", "properties": {
                 "w": w,
                 "steps": {"type": "array", "items": {}},
@@ -60,7 +60,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "notify",
-            "description": "Message the person on screen (with a chime). kind: info, progress (updates in place; percent), done, stuck (you need their help), attention (only they can do it), ask (options; returns their choice, or waiting: retry with id). No text: recent notices and replies. A Stop press works like Esc.",
+            "description": "Windows notification to the person. kind: info, progress (updates in place; percent), done, stuck (you need their help), attention (only they can do it; or why a permission prompt you cause is needed), ask (options; returns their choice, or waiting: retry with id). No text: recent ones and replies. Stop works like Esc.",
             "inputSchema": {"type": "object", "properties": {
                 "text": {"type": "string"},
                 "kind": {"enum": ["info", "progress", "done", "stuck", "attention", "ask"]},
@@ -112,6 +112,6 @@ mod tests {
         assert_eq!(names, method::AGENT);
         let size = tools.to_string().len();
         // About 1,100 tokens for eight tools; detail belongs in the guide.
-        assert!(size < 4200, "tool definitions grew to {size} characters");
+        assert!(size < 4400, "tool definitions grew to {size} characters");
     }
 }

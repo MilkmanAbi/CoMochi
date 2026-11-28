@@ -16,8 +16,11 @@ comochi-proto = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dev-dependencies]
+comochi-win = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Notifications",
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ] }

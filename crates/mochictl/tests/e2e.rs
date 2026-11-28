@@ -17,14 +17,14 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetDlgItem, GetForegroundWindow, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetWindowPos, BM_CLICK,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    FindWindowW, GetDlgItem, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER,
 };
 
 const CTL: &str = env!("CARGO_BIN_EXE_mochictl");
@@ -744,29 +744,38 @@ fn background_wheel_and_tab_reach_classic_controls() {
     fixture.assert_not_foreground("tabbing in the background");
 }
 
-/// Waits for a card, then presses one of its buttons as a person would.
-fn press_on_card(label: &str) -> String {
+/// Presses a button on one of the daemon's notifications, the way Windows
+/// does when the person presses it.
+fn press(home: &Home, arguments: &str) {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED,
+    };
+    use windows::Win32::UI::Notifications::INotificationActivationCallback;
+    let identity = comochi_win::toast::identity(&home.0);
     let start = Instant::now();
-    loop {
-        unsafe {
-            let mut after = None;
-            while let Ok(card) = FindWindowExW(None, after, w!("CoMochiCard"), None) {
-                let mut name = [0u16; 300];
-                let length = GetWindowTextW(card, &mut name);
-                if let Ok(button) =
-                    FindWindowExW(Some(card), None, w!("BUTTON"), &HSTRING::from(label))
-                {
-                    let _ = PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0));
-                    return String::from_utf16_lossy(&name[..length as usize]);
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        loop {
+            match CoCreateInstance::<_, INotificationActivationCallback>(
+                &identity.class,
+                None,
+                CLSCTX_LOCAL_SERVER,
+            ) {
+                Ok(callback) => {
+                    callback
+                        .Activate(
+                            &HSTRING::from(identity.app.as_str()),
+                            &HSTRING::from(arguments),
+                            &[],
+                        )
+                        .unwrap();
+                    println!("pressed {arguments} after {:?}", start.elapsed());
+                    return;
                 }
-                after = Some(card);
+                Err(e) => assert!(start.elapsed() < Duration::from_secs(10), "{e}"),
             }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(10),
-            "no card with {label}"
-        );
-        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -781,7 +790,7 @@ fn notices_reach_the_person_and_their_answers_come_back() {
         "--percent",
         "20",
     ]);
-    assert_eq!(shown.trim(), "n1 shown");
+    assert!(shown.trim().starts_with("n1 shown"), "{shown}");
     // A question waits for the answer.
     let asking = home
         .command()
@@ -796,18 +805,17 @@ fn notices_reach_the_person_and_their_answers_come_back() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let card = press_on_card("Yes");
-    assert!(
-        card.contains("Your assistant asks: Put them in a folder?"),
-        "{card}"
-    );
+    std::thread::sleep(Duration::from_millis(500));
+    press(&home, "id=2&do=answer&n=0");
     let answer = asking.wait_with_output().unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&answer.stdout).trim(),
-        "n2 answer: Yes"
-    );
-    // Stop on the progress card holds the agent, like Esc.
-    press_on_card("Stop the assistant");
+    let answer = String::from_utf8_lossy(&answer.stdout);
+    println!("answer {answer}");
+    // Do not disturb or a full-screen app sends it to the notification centre.
+    if !answer.contains("quietly") {
+        assert_eq!(answer.trim(), "n2 answer: Yes");
+    }
+    // Stop on the progress notification holds the agent, like Esc.
+    press(&home, "id=1&do=stop");
     let fixture = Fixture::start(&home, "notify");
     let w = fixture.number(&home.ok(&["apps"]));
     home.ok(&["state", &w.to_string()]);
@@ -826,7 +834,6 @@ fn notices_reach_the_person_and_their_answers_come_back() {
         "{recent}"
     );
 }
-
 /// Drags, hovering and finger gestures, with the real pointer and touch
 /// injection, on the test app's pad only.
 #[test]

@@ -15,10 +15,11 @@ not only click.
   captions, screen zoom, colour filters, speech, and "wait until they click it"
   for guided steps.
 - **Talks to the person** (`notify`): progress, questions with buttons, "I need
-  your help", "only you can do this". Stop on a card stops the agent.
+  your help", "only you can do this", as ordinary Windows notifications.
+  Stop on one, or Ctrl+Alt+Space at any time, stops the agent.
 - **Full input**: clicks, typing, keys, Tab navigation, the wheel anywhere,
   drags, hovering, and finger gestures (tap, hold, swipe, pinch, rotate) without
-  a touch screen.
+  a touch screen, and pen strokes for signatures and drawing apps.
 - Can **keep the PC awake** while the agent works, and puts power settings back
   afterwards.
 - A tray icon to see and change what is going on.
@@ -81,7 +82,7 @@ w1 comochi-testapp "comochi-testapp demo" v=rzy>rzz foc=3
 | `look` | Picture of one window, optionally with element numbers drawn on it |
 | `act` | Runs steps in order, stops at the first failure, returns what changed |
 | `assist` | Shows and tells the person things without touching apps |
-| `notify` | Message cards, questions and progress for the person |
+| `notify` | Windows notifications, questions and progress for the person |
 | `mode` | Shows or sets how the PC is shared |
 | `awake` | Keeps the PC awake |
 

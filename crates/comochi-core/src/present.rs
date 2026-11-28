@@ -94,8 +94,13 @@ pub trait Presenter {
     fn notify(&mut self, notice: &Notice) -> Result<(), String>;
     /// Takes a card away.
     fn dismiss(&mut self, id: u64);
-    /// What the person did with cards since the last call.
+    /// What the person did with notifications since the last call.
     fn replies(&mut self) -> Vec<(u64, Reply)>;
+    /// Why notifications will not pop up now (do not disturb and the like);
+    /// they still reach the notification centre.
+    fn quiet(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// For engines with nothing to show on, such as tests that do not care.

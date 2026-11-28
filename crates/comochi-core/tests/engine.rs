@@ -1179,7 +1179,7 @@ fn stop_on_a_card_and_windows_permission_prompts_hold_the_agent() {
     let log = rig.log();
     assert!(
         log.iter()
-            .any(|l| l.starts_with("notice n1 Attention Windows is showing a permission box")),
+            .any(|l| l.starts_with("notice n1 Attention Windows is asking for permission")),
         "{log:?}"
     );
     rig.engine.tick();
@@ -1191,6 +1191,21 @@ fn stop_on_a_card_and_windows_permission_prompts_hold_the_agent() {
     rig.engine.tick();
     assert_eq!(rig.log(), ["dismiss n1"]);
     rig.ok("act", json!({"w": 1, "steps": ["click 2"], "obs": "none"}));
+
+    // The agent says what the coming prompt is for; the notice carries it.
+    rig.ok(
+        "notify",
+        json!({"text": "Installing Paint.NET needs your permission", "kind": "attention"}),
+    );
+    rig.log();
+    rig.world.borrow_mut().uac = true;
+    rig.engine.tick();
+    let log = rig.log();
+    assert!(
+        log.iter()
+            .any(|l| l.contains("Your assistant said: Installing Paint.NET")),
+        "{log:?}"
+    );
 }
 
 #[test]

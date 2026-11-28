@@ -310,6 +310,7 @@ impl Engine {
                     .get(&call.session)
                     .and_then(|s| s.only.clone());
                 let response = separate.call(request, &json!({ "only": only }));
+                self.prompt_elsewhere(&response);
                 return Ok(Dispatched::Forwarded(response));
             }
             if !self.worker {

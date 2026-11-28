@@ -99,6 +99,8 @@ pub(crate) struct Entry {
     pub notice: Notice,
     pub session: String,
     pub reply: Option<Reply>,
+    /// When it was shown or last updated.
+    pub at: std::time::Instant,
 }
 
 /// Notices sent and their replies.
@@ -122,6 +124,7 @@ impl Board {
             notice: notice.clone(),
             session: session.to_string(),
             reply: None,
+            at: std::time::Instant::now(),
         });
         while self.entries.len() > KEPT {
             self.entries.pop_front();
