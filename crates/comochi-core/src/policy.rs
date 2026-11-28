@@ -331,7 +331,8 @@ mod tests {
 
     #[test]
     fn shells_and_comochi_are_denied_even_when_everything_is_allowed() {
-        let mut p = Policy::new(folder("shells").join("policy.json"));
+        let dir = folder("shells");
+        let mut p = Policy::new(dir.join("policy.json"));
         let (mut approvals, asked) = answering(Answer::Session);
         let c = caller(false);
         for app in [
@@ -350,11 +351,13 @@ mod tests {
             .check(&c, &mut approvals, "notepad.exe", 1, Tier::Full)
             .is_ok());
         assert_eq!(asked.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn host_processes_and_every_only_list_win_over_approval() {
-        let mut p = Policy::new(folder("only").join("policy.json"));
+        let dir = folder("only");
+        let mut p = Policy::new(dir.join("policy.json"));
         let (mut approvals, _) = answering(Answer::Session);
         let wide = ["a".to_string(), "b".to_string()];
         let narrow = ["a.exe".to_string()];
@@ -366,6 +369,7 @@ mod tests {
         assert!(check("a.exe", 42).is_err());
         assert!(check("b.exe", 1).is_err());
         assert!(check("a.exe", 1).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -411,7 +415,8 @@ mod tests {
             }),
             Duration::from_millis(30),
         );
-        let mut p = Policy::new(folder("pending").join("policy.json"));
+        let dir = folder("pending");
+        let mut p = Policy::new(dir.join("policy.json"));
         for _ in 0..2 {
             let error = p
                 .check(&caller(true), &mut approvals, "x.exe", 1, Tier::View)
@@ -431,6 +436,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5), "{error}");
         }
         assert_eq!(asked.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
