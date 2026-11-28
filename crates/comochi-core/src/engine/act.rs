@@ -380,7 +380,7 @@ impl Engine {
         self.refresh(&batch.call.session, batch.number, batch.info.id)?;
         let lines = self.session(&batch.call.session).memory.lines(batch.number);
         step.map_refs(&mut |r| match r.checked_sub(FIND_BASE) {
-            Some(i) => find::resolve(lines, &batch.finds[i as usize]),
+            Some(i) => find::resolve(lines, &batch.finds[i as usize], find::Match::Whole),
             None => Ok(r),
         })
         .map(Some)

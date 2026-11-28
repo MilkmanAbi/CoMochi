@@ -112,7 +112,7 @@ impl Engine {
             .enumerate()
             .map(|(i, s)| {
                 Help::parse_with(s, &mut |f: &crate::find::Find| {
-                    crate::find::resolve(&lines, f)
+                    crate::find::resolve(&lines, f, crate::find::Match::Part)
                 })
                 .map_err(|e| format!("step {}: {e}", i + 1))
             })

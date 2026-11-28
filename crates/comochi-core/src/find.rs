@@ -142,8 +142,17 @@ fn usable(line: &Line) -> bool {
     !line.node.flags.has(crate::model::Flags::DISABLED) && !line.node.rect.is_empty()
 }
 
+/// How closely a name must match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Match {
+    /// The whole name, loosely: for acting, where a wrong control costs.
+    Whole,
+    /// Part of a name will do when nothing matches whole: for showing.
+    Part,
+}
+
 /// The ref of the one element matching `find`, or why there is none.
-pub fn resolve(lines: &[Line], find: &Find) -> Result<u32, String> {
+pub fn resolve(lines: &[Line], find: &Find, how: Match) -> Result<u32, String> {
     let pool: Vec<&Line> = lines
         .iter()
         .filter(|l| !l.hidden)
@@ -156,18 +165,28 @@ pub fn resolve(lines: &[Line], find: &Find) -> Result<u32, String> {
         .copied()
         .filter(|l| wanted.as_ref().is_none_or(|n| &loose(&l.node.name) == n))
         .collect();
-    let candidates = if exact.is_empty() {
-        match &wanted {
-            Some(n) if !n.is_empty() => pool
-                .iter()
-                .copied()
-                .filter(|l| loose(&l.node.name).contains(n.as_str()))
-                .collect(),
-            _ => Vec::new(),
-        }
-    } else {
-        exact
+    let partial: Vec<&Line> = match &wanted {
+        Some(n) if !n.is_empty() && exact.is_empty() => pool
+            .iter()
+            .copied()
+            .filter(|l| loose(&l.node.name).contains(n.as_str()))
+            .collect(),
+        _ => Vec::new(),
     };
+    if exact.is_empty() && how == Match::Whole && !partial.is_empty() {
+        // "OK" must not click "Look", nor "Send" click "Resend".
+        let list: Vec<String> = partial
+            .iter()
+            .take(3)
+            .map(|l| format!("{} {}", l.r, clip(&l.body)))
+            .collect();
+        return Err(format!(
+            "not_found: nothing is called `{}`; did you mean {}? Use its ref",
+            find.text,
+            list.join(" | ")
+        ));
+    }
+    let candidates = if exact.is_empty() { partial } else { exact };
     let pick = |list: &[&Line]| -> Option<u32> {
         match list {
             [one] => Some(one.r),
@@ -277,20 +296,23 @@ mod tests {
             line(5, Role::Button, "Cancel", "", false),
             line(6, Role::Button, "Cancel", "", true),
         ];
-        assert_eq!(resolve(&lines, &find("button:Save")), Ok(1));
-        assert_eq!(resolve(&lines, &find("save as")), Ok(2));
-        assert_eq!(resolve(&lines, &find("#first")), Ok(4));
-        assert_eq!(resolve(&lines, &find("edit:\"first name\"")), Ok(4));
+        let whole = |text: &str| resolve(&lines, &find(text), Match::Whole);
+        assert_eq!(whole("button:Save"), Ok(1));
+        assert_eq!(whole("save as"), Ok(2));
+        assert_eq!(whole("#first"), Ok(4));
+        assert_eq!(whole("edit:\"first name\""), Ok(4));
         // Only one of the two is enabled.
-        assert_eq!(resolve(&lines, &find("Cancel")), Ok(6));
-        let both = resolve(&lines, &find("Save")).unwrap_err();
+        assert_eq!(whole("Cancel"), Ok(6));
+        let both = whole("Save").unwrap_err();
         assert!(
             both.starts_with("ambiguous") && both.contains("1 ") && both.contains("3 "),
             "{both}"
         );
-        let none = resolve(&lines, &find("Print")).unwrap_err();
+        let none = whole("Print").unwrap_err();
         assert!(none.starts_with("not_found"), "{none}");
-        // Part of a name, when nothing matches whole.
-        assert_eq!(resolve(&lines, &find("first")), Ok(4));
+        // Part of a name: offered when acting, used when only showing.
+        let near = whole("first").unwrap_err();
+        assert!(near.contains("did you mean 4 "), "{near}");
+        assert_eq!(resolve(&lines, &find("first"), Match::Part), Ok(4));
     }
 }
