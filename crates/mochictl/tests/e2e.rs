@@ -29,6 +29,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const CTL: &str = env!("CARGO_BIN_EXE_mochictl");
 
+/// Tests that use the real mouse and keyboard take turns: there is one of each.
+static REAL_INPUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Whether real-input tests may run, and the turn to run one.
+fn real_input_turn() -> Option<std::sync::MutexGuard<'static, ()>> {
+    if std::env::var_os("COMOCHI_REAL_INPUT").is_none() {
+        eprintln!("skipped: set COMOCHI_REAL_INPUT=1 to use the real mouse and keyboard");
+        return None;
+    }
+    Some(REAL_INPUT.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// The folder holding the built programs, after building the other two.
 fn programs() -> PathBuf {
     static BUILD: Once = Once::new();
@@ -819,10 +831,9 @@ fn notices_reach_the_person_and_their_answers_come_back() {
 /// injection, on the test app's pad only.
 #[test]
 fn gestures_with_real_input() {
-    if std::env::var_os("COMOCHI_REAL_INPUT").is_none() {
-        eprintln!("skipped: set COMOCHI_REAL_INPUT=1 to use the real mouse and keyboard");
+    let Some(_turn) = real_input_turn() else {
         return;
-    }
+    };
     let home = Home::new(
         "gestures",
         json!({"approval": "allow", "only": ["comochi-testapp"]}),
@@ -891,10 +902,9 @@ fn gestures_with_real_input() {
 /// Takeover mode with the real mouse and keyboard, on the test app only.
 #[test]
 fn takeover_uses_real_input() {
-    if std::env::var_os("COMOCHI_REAL_INPUT").is_none() {
-        eprintln!("skipped: set COMOCHI_REAL_INPUT=1 to use the real mouse and keyboard");
+    let Some(_turn) = real_input_turn() else {
         return;
-    }
+    };
     let home = Home::new(
         "takeover",
         json!({"approval": "allow", "only": ["comochi-testapp"]}),
