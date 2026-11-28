@@ -10,7 +10,7 @@ mod link;
 use clap::Parser;
 use commands::{Cli, Command, Daemon, Plan};
 use comochi_ipc::{connect_or_start, sibling, Client};
-use comochi_proto::{method, paths, Content, Response, GUIDE};
+use comochi_proto::{method, paths, Content, Response, GUIDE, SKILL};
 use serde_json::json;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -52,6 +52,10 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
     match &cli.command {
         Command::Guide => {
             say(GUIDE);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Skill => {
+            say(SKILL);
             return Ok(ExitCode::SUCCESS);
         }
         Command::Connect { agent } => {

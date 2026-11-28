@@ -21,12 +21,18 @@ pub use status::Status;
 /// How an agent should use CoMochi. Printed by `mochictl guide`.
 pub const GUIDE: &str = include_str!("guide.md");
 
+/// The agent skill: when and how to use CoMochi, command line or MCP, in the
+/// form agents load as a skill. Printed by `mochictl skill`.
+pub const SKILL: &str = include_str!("../../../skills/comochi/SKILL.md");
+
 /// The short form of the guide, sent to MCP clients at start-up.
 pub const INSTRUCTIONS: &str =
     "Drive desktop apps: apps -> state -> act. act returns what changed, so do not re-read \
 after it. Re-read cheaply with since=<v>; use look only when text is not enough. Choose a mode \
 from what the user wants: takeover (default), handsoff (they will not touch the PC), background \
-(they keep working), separate (your own desktop).";
+(they keep working), separate (your own desktop). The same calls exist as the mochictl command \
+line, which costs less per call when you can run commands; `mochictl skill` explains when to use \
+which.";
 
 /// Version of the wire protocol between clients and the daemon.
 pub const PROTOCOL: u32 = 1;

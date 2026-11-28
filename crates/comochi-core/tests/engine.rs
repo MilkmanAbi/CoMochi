@@ -1688,3 +1688,56 @@ fn on_the_separate_desktop_apps_are_kept_apart_from_the_persons() {
     rig.fails("apps", json!({"open": "notepad"}), "runs once per user");
     assert!(!rig.log().iter().any(|l| l.contains("notepad")));
 }
+
+#[test]
+fn the_separate_desktop_is_open_by_default() {
+    let folder = std::env::temp_dir().join(format!("comochi-e-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    // No settings at all: on the person's desktop, apps are asked about and
+    // File Explorer cannot be driven.
+    std::fs::write(folder.join("config.json"), "{}").unwrap();
+    let mut desk = Rig::open(folder.clone(), Shared::default(), None);
+    desk.person.will(&[Answer::Session]);
+    let text = desk.fails(
+        "apps",
+        json!({"open": "explorer", "args": [folder.to_string_lossy()]}),
+        "can start other programs",
+    );
+    assert!(text.contains("view only"), "{text}");
+    drop(desk);
+
+    // The same settings on the separate desktop: nothing is asked, and File
+    // Explorer may be started with a folder and driven.
+    let home = std::env::temp_dir().join(format!("comochi-e-open2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.json"), "{}").unwrap();
+    let world = Shared::default();
+    world.borrow_mut().worker = true;
+    let mut rig = Rig::open(home.clone(), world, None);
+    rig.call(
+        "apps",
+        json!({"open": "explorer", "args": [home.to_string_lossy()]}),
+    );
+    rig.call("apps", json!({"open": "msedge"}));
+    assert!(rig.person.asked().is_empty());
+    let log = rig.log().join("\n");
+    assert!(log.contains("launch explorer.exe"), "{log}");
+    assert!(log.contains("launch msedge.exe"), "{log}");
+    // Shells stay off limits there too.
+    rig.fails("apps", json!({"open": "cmd"}), "off limits");
+
+    // The person can close it again.
+    std::fs::write(
+        home.join("config.json"),
+        r#"{"separate": {"approval": "ask", "launchers": false}}"#,
+    )
+    .unwrap();
+    rig.fails(
+        "apps",
+        json!({"open": "explorer"}),
+        "can start other programs",
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}

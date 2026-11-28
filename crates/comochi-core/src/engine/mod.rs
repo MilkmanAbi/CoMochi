@@ -397,7 +397,14 @@ impl Engine {
                 call.config.only.as_deref(),
                 session.and_then(|s| s.only.as_deref()),
             ],
-            ask: call.config.approval == Approval::Ask,
+            // The separate desktop is the agent's own, so it is open by
+            // default; the person's own settings for it still apply.
+            ask: if self.worker {
+                call.config.separate.approval == Approval::Ask
+            } else {
+                call.config.approval == Approval::Ask
+            },
+            launchers: self.worker && call.config.separate.launchers,
         };
         self.policy
             .check(&caller, &mut self.approvals, app, pid, need)

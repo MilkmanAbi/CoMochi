@@ -31,6 +31,29 @@ pub struct Config {
     /// Keep `audit.jsonl`.
     pub audit: bool,
     pub notify: NotifySettings,
+    /// The separate desktop: the agent's own, apart from the person's screen,
+    /// mouse and keyboard, so open by default.
+    pub separate: SeparateSettings,
+}
+
+/// What agents may do on the separate desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SeparateSettings {
+    /// Before an agent first uses an app there. Allow by default.
+    pub approval: Approval,
+    /// File Explorer, Task Manager, Start and search may be driven there,
+    /// although they can start any program. On by default.
+    pub launchers: bool,
+}
+
+impl Default for SeparateSettings {
+    fn default() -> Self {
+        SeparateSettings {
+            approval: Approval::Allow,
+            launchers: true,
+        }
+    }
 }
 
 /// How messages to the person are delivered.
@@ -62,6 +85,7 @@ impl Default for Config {
             power_settings: Approval::Ask,
             audit: true,
             notify: NotifySettings::default(),
+            separate: SeparateSettings::default(),
         }
     }
 }
@@ -102,6 +126,18 @@ mod tests {
         assert_eq!(config.mode, Mode::Background);
         assert!(config.lock_mode);
         assert_eq!(config.approval, Approval::Ask);
+        // The separate desktop is open unless the person says otherwise.
+        assert_eq!(config.separate, SeparateSettings::default());
+        assert_eq!(config.separate.approval, Approval::Allow);
+        assert!(config.separate.launchers);
+        std::fs::write(
+            &file,
+            "{\"separate\":{\"approval\":\"ask\",\"launchers\":false}}",
+        )
+        .unwrap();
+        let config = Config::load(&file).unwrap();
+        assert_eq!(config.separate.approval, Approval::Ask);
+        assert!(!config.separate.launchers);
 
         for bad in ["{\"aproval\":\"ask\"}", "{\"approval\":\"sometimes\"}", "{"] {
             std::fs::write(&file, bad).unwrap();

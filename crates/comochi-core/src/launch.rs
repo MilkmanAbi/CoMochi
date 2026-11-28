@@ -26,6 +26,8 @@ pub enum Family {
     Code,
     /// Takes documents of these kinds, no flags.
     Documents(&'static [&'static str]),
+    /// File Explorer: a folder to show, nothing else (a file would be run).
+    Folders,
     /// Takes no arguments.
     Other,
 }
@@ -92,6 +94,7 @@ pub fn family(app: &str) -> Family {
         "code.exe" | "code - insiders.exe" => Family::Code,
         "mspaint.exe" => Family::Documents(IMAGES),
         "notepad.exe" | "wordpad.exe" | "write.exe" => Family::Documents(ANY_DOCUMENT),
+        "explorer.exe" => Family::Folders,
         _ => Family::Other,
     }
 }
@@ -108,7 +111,7 @@ fn flags(family: Family) -> &'static [&'static str] {
             "--new-tab",
         ],
         Family::Code => &["-n", "--new-window", "-r", "--reuse-window"],
-        Family::Documents(_) | Family::Other => &[],
+        Family::Documents(_) | Family::Folders | Family::Other => &[],
     }
 }
 
@@ -120,12 +123,10 @@ fn web_address(arg: &str) -> bool {
         && !arg.chars().any(char::is_whitespace)
 }
 
-/// A plain local file: an absolute path on a drive, that exists, is a file,
-/// and does not run anything when opened.
-fn document(arg: &str, kinds: &[&str]) -> Result<(), String> {
-    let path = Path::new(arg);
+/// A full path on a local drive, with no way to climb out of it.
+fn local_path(arg: &str) -> Result<&Path, String> {
     let bytes = arg.as_bytes();
-    let on_a_drive = bytes.len() > 3
+    let on_a_drive = bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && (bytes[2] == b'\\' || bytes[2] == b'/');
@@ -134,6 +135,23 @@ fn document(arg: &str, kinds: &[&str]) -> Result<(), String> {
             "`{arg}` is not a full local path such as C:\\folder\\file.txt"
         ));
     }
+    Ok(Path::new(arg))
+}
+
+/// An existing local folder, for File Explorer to show.
+fn folder(arg: &str) -> Result<(), String> {
+    if !local_path(arg)?.is_dir() {
+        return Err(format!(
+            "`{arg}` is not an existing folder; File Explorer opens folders only"
+        ));
+    }
+    Ok(())
+}
+
+/// A plain local file: an absolute path on a drive, that exists, is a file,
+/// and does not run anything when opened.
+fn document(arg: &str, kinds: &[&str]) -> Result<(), String> {
+    let path = local_path(arg)?;
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -164,7 +182,7 @@ pub fn check_args(app: &str, args: &[String]) -> Result<(), String> {
     let family = family(app);
     if family == Family::Other {
         return Err(format!(
-            "{app} takes no arguments here; arguments are for browsers, VS Code, Notepad and Paint"
+            "{app} takes no arguments here; arguments are for browsers, VS Code, Notepad, Paint and File Explorer"
         ));
     }
     if args.len() > MAX_ARGS {
@@ -201,6 +219,7 @@ pub fn check_args(app: &str, args: &[String]) -> Result<(), String> {
             }
             Family::Code => document(arg, ANY_DOCUMENT)?,
             Family::Documents(kinds) => document(arg, kinds)?,
+            Family::Folders => folder(arg)?,
             Family::Other => unreachable!("refused above"),
         }
     }
@@ -338,9 +357,25 @@ mod tests {
     }
 
     #[test]
+    fn file_explorer_opens_folders_only() {
+        let folder = std::env::temp_dir().join(format!("comochi-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("tool.exe");
+        std::fs::write(&file, "x").unwrap();
+        let s = |p: &Path| p.to_string_lossy().to_string();
+        assert!(check_args("explorer.exe", &[s(&folder)]).is_ok());
+        assert!(check_args("explorer.exe", &args(&["C:\\"])).is_ok());
+        // A file given to File Explorer is run, whatever it is.
+        assert!(check_args("explorer.exe", &[s(&file)]).is_err());
+        assert!(check_args("explorer.exe", &args(&["shell:AppsFolder"])).is_err());
+        assert!(check_args("explorer.exe", &args(&[r"/select,C:\x"])).is_err());
+        assert!(check_args("explorer.exe", &args(&[r"\\server\share"])).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn other_programs_take_no_arguments() {
         assert!(check_args("calc.exe", &args(&["1+1"])).is_err());
-        assert!(check_args("explorer.exe", &args(&["C:\\"])).is_err());
         assert!(check_args("calc.exe", &[]).is_ok());
         assert!(check_args("msedge.exe", &vec!["--inprivate".to_string(); MAX_ARGS + 1]).is_err());
     }

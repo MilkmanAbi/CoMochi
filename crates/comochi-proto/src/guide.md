@@ -3,6 +3,14 @@
 CoMochi lets you read and drive desktop apps. The same calls exist as MCP tools
 and as `mochictl` commands; their output is identical.
 
+**Command line or MCP.** When you can run commands, prefer `mochictl`. It adds
+no tool definitions to every request; several commands fit in one shell call;
+long step lists go in a file (`--steps @file.json`); and screenshots are files,
+read only when you need them. Use MCP when you have no shell, or when shell
+quoting keeps breaking your steps. Refs and the last screenshot belong to one
+session (the command line's is `cli`), so do not mix the two within a task.
+`mochictl skill` has the details.
+
 ## The loop
 
 1. `apps` lists windows as `w1`, `w2`, ... (`apps --open notepad` starts one;
@@ -125,10 +133,12 @@ the dialog too, and the reply names it.
 
 `open` takes arguments only for browsers (`--inprivate`, `--incognito`,
 `--new-window`, http and https addresses), VS Code, Notepad and Paint (a local
-document). On the separate desktop, browsers and VS Code get a profile of their
-own so they open there and not on the user's desktop; Notepad and similar apps
-that run once per user are refused there while the user has them open. If a
-reply warns that something opened on the user's own desktop, tell the user.
+document) and File Explorer (a folder). On the separate desktop, apps open
+without approval prompts and File Explorer can be driven; browsers and VS Code
+get a profile of their own so they open there and not on the user's desktop;
+Notepad and similar apps that run once per user are refused there while the
+user has them open. If a reply warns that something opened on the user's own
+desktop, tell the user.
 
 ## Modes: choose from what the user says
 

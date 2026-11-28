@@ -50,16 +50,29 @@ The programs are in `target\release`; keep them together in one folder.
 | `mochid.exe` | The background daemon. Started automatically when needed |
 | `comochi-desktop.exe` | The tray icon, and the viewer for the separate desktop |
 
-Connect an agent by asking for the line to run:
+Connect an agent by asking for the lines to run:
 
 ```
 mochictl connect claude
 mochictl connect codex
 mochictl connect gemini
-mochictl connect          # JSON for other MCP clients, and the no-MCP way
+mochictl connect          # JSON for other MCP clients, and the command-line way
 ```
 
-An agent without MCP only needs to be told: *run `mochictl guide` and follow it*.
+There are two ways in, and `connect` prints both:
+
+- **Command line (recommended).** The agent runs `mochictl` itself. This
+  costs less: no tool definitions in every request, several commands per
+  turn, step lists in files, and screenshots as files read only when needed.
+  `mochictl skill` prints a skill file that teaches the agent when and how to
+  use CoMochi. `connect` shows where to save it for Claude Code and Codex
+  ([skills/comochi/SKILL.md](skills/comochi/SKILL.md)).
+- **MCP.** This works in any MCP client, including agents without a shell,
+  and avoids trouble with shell quoting. Use it when the command line gives
+  trouble.
+
+Any other agent only needs to be told: *run `mochictl skill`, then use
+`mochictl`*.
 
 ## What the agent sees
 
@@ -125,6 +138,11 @@ to misbehave.
   CoMochi itself and the programs that launched the agent are off limits.
 - Explorer, the Start menu, search and Task Manager can start any program, so
   they are view only unless you write `full` for them in `policy.json`.
+- The separate desktop is the exception, because it is the agent's own. There,
+  agents open and use apps without asking, File Explorer included. Your
+  `policy.json` rules and the off-limits list still apply, and
+  `"separate": {"approval": "ask", "launchers": false}` in `config.json` makes
+  it as strict as your own desktop. It is still your account and your files.
 - Real input is sent only when the target window is in front and under the
   pointer. Shortcuts that reach the Windows shell (Win key, Alt+Tab, Ctrl+Esc)
   are refused.

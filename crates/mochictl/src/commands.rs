@@ -238,6 +238,9 @@ pub enum Command {
     Daemon { action: Daemon },
     /// How an agent should use CoMochi
     Guide,
+    /// The agent skill: when to use the command line or MCP, and how; save it
+    /// as an agent's skill (for example ~/.claude/skills/comochi/SKILL.md)
+    Skill,
     /// Show how to connect an agent
     Connect {
         #[arg(default_value = "other")]
@@ -461,9 +464,11 @@ impl Command {
             ),
             Command::Status => plan(method::STATUS, json!({})),
             Command::Desktop { command } => plan(method::DESKTOP, json!({ "command": command })),
-            Command::Daemon { .. } | Command::Guide | Command::Connect { .. } | Command::Mcp => {
-                Err("not a daemon call".into())
-            }
+            Command::Daemon { .. }
+            | Command::Guide
+            | Command::Skill
+            | Command::Connect { .. }
+            | Command::Mcp => Err("not a daemon call".into()),
         }
     }
 }

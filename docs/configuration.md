@@ -15,7 +15,8 @@ Optional. All keys are optional.
   "mode": "takeover",
   "lock_mode": false,
   "power_settings": "ask",
-  "audit": true
+  "audit": true,
+  "separate": { "approval": "allow", "launchers": true }
 }
 ```
 
@@ -28,6 +29,14 @@ Optional. All keys are optional.
 | `power_settings` | `ask` (default), `allow` | Ask before changing power-plan settings |
 | `audit` | `true`, `false` | Keep the action log |
 | `notify` | `{"sound": true, "speak": false}` | Notification sound; also read each aloud |
+| `separate` | `{"approval": "allow", "launchers": true}` (defaults) | On the separate desktop: `approval` replaces the one above there; `launchers` lets agents drive File Explorer, Start, search and Task Manager there |
+
+The separate desktop is the agent's own, apart from your screen, mouse and
+keyboard, so by default agents open and use apps there without asking,
+including File Explorer. It is still your account, with your files. Shells,
+password managers and the rest of the off-limits list stay off limits there,
+and `policy.json` rules (`view`, `deny`) still apply. Set `"approval": "ask"`
+or `"launchers": false` under `separate` to tighten it.
 
 It is read on every call, so a change, such as a new lock, applies at once. A file
 that cannot be understood, including a misspelled key, stops all calls except
@@ -46,7 +55,8 @@ Written when you choose "Always allow"; you can edit it.
 
 `view` means read and take pictures; `full` adds clicking and typing. Programs
 that can start other programs (Explorer, Task Manager, search) are view only
-unless set to `full` here. The always-off-limits list cannot be overridden. A
+unless set to `full` here, except on the separate desktop (see `separate`
+above). The always-off-limits list cannot be overridden. A
 file that cannot be parsed denies every app.
 
 ## Other files

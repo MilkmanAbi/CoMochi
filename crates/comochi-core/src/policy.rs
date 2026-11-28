@@ -96,6 +96,9 @@ pub struct Caller<'a> {
     pub only: [Option<&'a [String]>; 2],
     /// Ask before first use of an app; otherwise allow.
     pub ask: bool,
+    /// Programs that start other programs (File Explorer and the like) may be
+    /// driven without `full` in the policy file: on the separate desktop.
+    pub launchers: bool,
 }
 
 /// Grants made while the daemon runs, plus the saved ones in `policy.json`.
@@ -178,7 +181,7 @@ impl Policy {
             return Err(format!("denied: {app}: {reason}"));
         }
         let stored = self.stored(&app);
-        let view_only = VIEW_ONLY_BY_DEFAULT.contains(&app.as_str());
+        let view_only = VIEW_ONLY_BY_DEFAULT.contains(&app.as_str()) && !caller.launchers;
         if need > Tier::View && view_only && stored != Some(Tier::Full) {
             return Err(format!(
                 "denied: {app} can start other programs, so it is view only unless \
@@ -293,6 +296,7 @@ mod tests {
             host: &[42],
             only: [None, None],
             ask,
+            launchers: false,
         }
     }
 
@@ -321,11 +325,29 @@ mod tests {
         assert!(saved.contains("view") && !saved.contains("full"), "{saved}");
         std::fs::write(&file, r#"{"apps":{"explorer.exe":"full"}}"#).unwrap();
         let before = asked.load(Ordering::SeqCst);
-        let mut p = Policy::new(file);
+        let mut p = Policy::new(file.clone());
         assert!(p
             .check(&caller(true), &mut approvals, "explorer.exe", 1, Tier::Full)
             .is_ok());
         assert_eq!(asked.load(Ordering::SeqCst), before);
+
+        // On the separate desktop launchers are driven too, unless the file
+        // says otherwise; shells stay off limits.
+        std::fs::write(&file, r#"{"apps":{"taskmgr.exe":"view"}}"#).unwrap();
+        let mut p = Policy::new(file);
+        let open = Caller {
+            launchers: true,
+            ..caller(false)
+        };
+        assert!(p
+            .check(&open, &mut approvals, "explorer.exe", 1, Tier::Full)
+            .is_ok());
+        assert!(p
+            .check(&open, &mut approvals, "taskmgr.exe", 1, Tier::Full)
+            .is_err());
+        assert!(p
+            .check(&open, &mut approvals, "cmd.exe", 1, Tier::View)
+            .is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

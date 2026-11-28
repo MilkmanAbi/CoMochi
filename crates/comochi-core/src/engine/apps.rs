@@ -30,6 +30,7 @@ impl Engine {
                 session.and_then(|s| s.only.as_deref()),
             ],
             ask: false,
+            launchers: false,
         };
         Policy::blocked(&caller, &info.app, Some(info.pid))
     }

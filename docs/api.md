@@ -38,6 +38,7 @@ before the program starts. Some browser flags run other programs
 | VS Code | `-n`, `--new-window`, `-r`, `--reuse-window` | an existing local file (not a folder) |
 | Notepad | none | an existing local file |
 | Paint | none | an existing local picture |
+| File Explorer | none | an existing local folder (never a file, which it would run) |
 | anything else | none | none |
 
 Files are full paths on a drive (`C:\...`). Network paths, `file:`, `data:`
