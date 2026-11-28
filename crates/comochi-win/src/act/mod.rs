@@ -10,7 +10,7 @@ pub mod keys;
 mod pen;
 mod posted;
 mod real;
-mod text;
+pub(crate) mod text;
 mod touch;
 
 use crate::win;

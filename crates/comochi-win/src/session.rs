@@ -148,6 +148,39 @@ pub fn running_in_other_session(exe: &str) -> bool {
     any_process(exe, |session| session != mine && session != 0)
 }
 
+/// Processes in `session` whose executable is one of `names` (lower case), as
+/// (process id, name).
+pub fn processes_in(session: u32, names: &[&str]) -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return found;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let length = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..length]).to_lowercase();
+                if names.contains(&name.as_str()) && of(entry.th32ProcessID) == Some(session) {
+                    found.push((entry.th32ProcessID, name));
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    found
+}
+
 /// Whether a program with this executable name runs in `session`.
 pub fn running_in(session: u32, exe: &str) -> bool {
     any_process(exe, |s| s == session)

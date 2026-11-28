@@ -24,11 +24,13 @@ const LINE_LIMIT: u64 = 24 * 1024 * 1024;
 /// tests use, means a different daemon.
 pub fn pipe_name(home: &Path) -> std::io::Result<String> {
     let user = user::current_sid()?;
-    // FNV-1a: stable across versions, which a standard hasher is not.
+    // FNV-1a: stable across versions, which a standard hasher is not. The
+    // same folder written with / or \ is the same daemon.
     let folder = home
         .to_string_lossy()
         .to_lowercase()
-        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\")
+        .trim_end_matches('\\')
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
@@ -104,6 +106,15 @@ mod tests {
         drop(client);
         server.join().unwrap();
         let _unused: Option<Request> = None;
+    }
+
+    #[test]
+    fn one_folder_written_two_ways_is_one_daemon() {
+        let a = super::pipe_name(std::path::Path::new(r"C:\Users\x\AppData\Local\Temp\home"));
+        let b = super::pipe_name(std::path::Path::new("C:/Users/x/AppData/Local/Temp/home/"));
+        let c = super::pipe_name(std::path::Path::new(r"C:\Users\x\AppData\Local\Temp/Home\"));
+        assert_eq!(a.as_ref().unwrap(), b.as_ref().unwrap());
+        assert_eq!(a.as_ref().unwrap(), c.as_ref().unwrap());
     }
 
     #[test]

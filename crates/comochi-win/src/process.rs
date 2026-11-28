@@ -27,6 +27,46 @@ pub fn exe_name(pid: u32) -> Option<String> {
     }
 }
 
+/// The processor time all of these processes have used so far. Processes that
+/// cannot be opened (ended, or another user's) count as none.
+pub fn cpu_time(pids: &[u32]) -> std::time::Duration {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetProcessTimes;
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    let mut total = 0u64;
+    for &pid in pids {
+        unsafe {
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                continue;
+            };
+            let (mut created, mut ended, mut kernel, mut user) = Default::default();
+            if GetProcessTimes(process, &mut created, &mut ended, &mut kernel, &mut user).is_ok() {
+                total += ticks(kernel) + ticks(user);
+            }
+            let _ = CloseHandle(process);
+        }
+    }
+    // FILETIME counts 100-nanosecond steps.
+    std::time::Duration::from_nanos(total.saturating_mul(100))
+}
+
+/// The processes of the app behind `pid` in its session: every process with the
+/// same executable, so an app's helpers (a browser's or editor's renderers)
+/// count too.
+pub fn family_of(pid: u32) -> Vec<u32> {
+    let (Some(exe), Some(session)) = (exe_name(pid), crate::session::of(pid)) else {
+        return vec![pid];
+    };
+    let mut pids: Vec<u32> = crate::session::processes_in(session, &[exe.as_str()])
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    if !pids.contains(&pid) {
+        pids.push(pid);
+    }
+    pids
+}
+
 /// `pid` and every process above it, nearest first.
 pub fn ancestry(pid: u32) -> Vec<u32> {
     let mut parents = HashMap::new();

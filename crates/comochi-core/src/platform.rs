@@ -65,7 +65,7 @@ pub type Point = (i32, i32);
 
 /// About how fast the pen travels, to tell before a drawing starts whether it
 /// fits in the time a batch has left.
-pub const PEN_PIXELS_PER_SECOND: f64 = 1500.0;
+pub const PEN_PIXELS_PER_SECOND: f64 = 1000.0;
 
 /// Pointer and touch movements beyond a click. Points are on screen.
 #[derive(Clone, Debug, PartialEq)]

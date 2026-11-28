@@ -191,14 +191,27 @@ struct Sample {
     size: (u32, u32),
 }
 
-fn sample(window: HWND) -> Option<Sample> {
+fn sample(window: HWND, area: Option<RECT>) -> Option<Sample> {
     let shot = self::window(window).ok()?;
-    let (w, h) = (shot.width as usize, shot.height as usize);
-    let columns = w.div_ceil(EVERY);
-    let mut values = Vec::with_capacity(columns * h.div_ceil(EVERY));
-    for y in (0..h).step_by(EVERY) {
-        for x in (0..w).step_by(EVERY) {
-            let i = (y * w + x) * 3;
+    let (w, h) = (shot.width as i32, shot.height as i32);
+    // The part of the picture to watch: `area` (screen pixels) where it lies
+    // inside the picture, else all of it.
+    let (left, top, right, bottom) = area
+        .map(|a| {
+            (
+                (a.left - shot.origin.0).clamp(0, w),
+                (a.top - shot.origin.1).clamp(0, h),
+                (a.right - shot.origin.0).clamp(0, w),
+                (a.bottom - shot.origin.1).clamp(0, h),
+            )
+        })
+        .filter(|(l, t, r, b)| r - l >= 16 && b - t >= 16)
+        .unwrap_or((0, 0, w, h));
+    let columns = ((right - left) as usize).div_ceil(EVERY);
+    let mut values = Vec::with_capacity(columns * ((bottom - top) as usize).div_ceil(EVERY));
+    for y in (top..bottom).step_by(EVERY) {
+        for x in (left..right).step_by(EVERY) {
+            let i = ((y * w + x) * 3) as usize;
             let rgb = &shot.rgb[i..i + 3];
             values.push(((u16::from(rgb[0]) + u16::from(rgb[1]) + u16::from(rgb[2])) / 3) as u8);
         }
@@ -229,20 +242,35 @@ fn changed(a: &Sample, b: &Sample) -> bool {
 }
 
 /// Waits until the window looks the same for `gap`, after at least `minimum`.
-/// False if it was still changing at `maximum`.
+/// False if it was still changing at `maximum`. Only the area around the
+/// focused element is watched when there is one, so spinners and animations
+/// elsewhere in the window do not keep it waiting.
 pub fn wait_unchanged(window: HWND, timing: Settle) -> bool {
     let start = Instant::now();
-    let mut last = sample(window);
+    let (pid, _) = win::pid_and_thread(window);
+    let area = crate::act::text::focused_area(pid);
+    // Some apps do not redraw while they work through input (an editor built
+    // on a web page draws once it is done), so the app's processor use counts
+    // too: still busy is not settled, however still the picture.
+    let family = crate::process::family_of(pid);
+    let mut cpu = crate::process::cpu_time(&family);
+    let mut tick = Instant::now();
+    let mut last = sample(window, area);
     let mut same_since = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(60));
-        let now = sample(window);
+        let now = sample(window, area);
         let moved = match (&last, &now) {
             (Some(a), Some(b)) => changed(a, b),
             (None, None) => false,
             _ => true,
         };
-        if moved {
+        let used = crate::process::cpu_time(&family);
+        let busy =
+            used.saturating_sub(cpu).as_secs_f64() > BUSY_SHARE * tick.elapsed().as_secs_f64();
+        cpu = used;
+        tick = Instant::now();
+        if moved || busy {
             same_since = Instant::now();
         }
         last = now;
@@ -255,6 +283,9 @@ pub fn wait_unchanged(window: HWND, timing: Settle) -> bool {
         }
     }
 }
+
+/// Above this share of one processor core, an app is still working.
+const BUSY_SHARE: f64 = 0.5;
 
 #[cfg(test)]
 mod tests {

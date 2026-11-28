@@ -50,6 +50,36 @@ pub fn range_of(element: &IUIAutomationElement) -> Option<IUIAutomationTextRange
     })
 }
 
+/// Smallest area, in pixels, that counts as where typing shows: a text box or
+/// an editor, not just the caret's hidden input element.
+const TYPING_AREA: i32 = 160 * 80;
+
+/// Where typed text appears: the focused element, or the nearest element
+/// around it big enough to show text (an editor's hidden input sits inside
+/// the editor). Screen pixels; `None` when nothing in process `pid` has focus.
+pub fn focused_area(pid: u32) -> Option<RECT> {
+    AUTOMATION.with(|automation| {
+        let automation = automation.as_ref()?;
+        // SAFETY: calls through live interface pointers.
+        unsafe {
+            let walker = automation.ControlViewWalker().ok()?;
+            let mut current = automation.GetFocusedElement().ok()?;
+            if current.CurrentProcessId().ok()? as u32 != pid {
+                return None;
+            }
+            for _ in 0..MAX_DEPTH {
+                if let Ok(r) = current.CurrentBoundingRectangle() {
+                    if (r.right - r.left) * (r.bottom - r.top) >= TYPING_AREA {
+                        return Some(r);
+                    }
+                }
+                current = walker.GetParentElement(&current).ok()?;
+            }
+            None
+        }
+    })
+}
+
 /// The rectangles of a range on screen, one per line, in order.
 pub fn rectangles(range: &IUIAutomationTextRange) -> Vec<RECT> {
     // SAFETY: the array is read within its bounds and destroyed once.

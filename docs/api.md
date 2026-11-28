@@ -133,13 +133,20 @@ array form (`mochictl act 1 --steps '[["type",4,"a\nb"]]'`, or `--steps @file`).
 All steps are checked before any runs. The batch stops at the first failure and
 says which step and why.
 
-`type`, and pastes (`ctrl+v`, `shift+insert`), return only once the window has
-stopped changing: apps such as editors built on web pages can take many seconds
-to show a long text, and steps that do not go through the keyboard (`set`,
-`invoke`, reading, pictures) would otherwise overtake it. The wait is up to 1
-second plus 40 ms a character (90 s at most), within the batch's time. A
-blinking caret does not count as change. When the window is still changing at
-the end, the step reports `typed-busy`.
+`type`, and pastes (`ctrl+v`, `shift+insert`), return only once the app has
+caught up. Apps such as editors built on web pages can take many seconds to show
+a long text, and steps that do not go through the keyboard (`set`, `invoke`,
+reading, pictures) would otherwise overtake it. Caught up means two things
+together:
+
+- The area around the focused control stopped changing. A blinking caret, and
+  animations elsewhere in the window, do not count.
+- The app's processes (all with its program name) stopped using the processor.
+  This counts because some apps do not redraw until they are done.
+
+The wait is up to 1 second plus 40 ms a character (90 s at most), within the
+batch's time. If the app is still busy at the end, the step reports
+`typed-busy`.
 
 A batch runs for 25 seconds unless `limit` says otherwise; no step starts after
 that, and the reply names the steps that did not run. A client that gives up
@@ -163,7 +170,7 @@ The pen: `draw 5 10,80 50,20 90,80 | 20,50 80,50` puts ink inside element 5,
 points in percent of its box, `|` lifting the pen between strokes; with `@x,y`
 points it draws on the last picture. Up to 120 points. Apps see a pen with
 pressure, so ink and signature boxes take it as handwriting. The pen moves about
-1500 pixels a second.
+1000 pixels a second.
 
 Selecting text: `select` uses the text that pages and documents give screen
 readers (it works in browsers and most editors), so no drag timing is needed.

@@ -299,32 +299,77 @@ const OWN_APPS: [&str; 3] = ["mochid.exe", "mochictl.exe", "comochi-desktop.exe"
 /// How long an app handed a launch may take to show its window here.
 const HANDOVER_WAIT: Duration = Duration::from_millis(2500);
 
-/// Windows on the person's own desktop: app and title by window.
-fn own_windows() -> HashMap<i64, (String, String)> {
-    comochi_win::win::list()
+/// Apps that take over work started elsewhere: a link opens as a tab in the
+/// person's browser, a file in their running editor. A new process of one of
+/// these on the person's desktop shows a hand-over that opened no window.
+const HANDOVER_APPS: [&str; 11] = [
+    "msedge.exe",
+    "chrome.exe",
+    "brave.exe",
+    "vivaldi.exe",
+    "firefox.exe",
+    "code.exe",
+    "notepad.exe",
+    "olk.exe",
+    "outlook.exe",
+    "ms-teams.exe",
+    "spotify.exe",
+];
+
+/// What runs on the person's own desktop: windows (app and title) and the
+/// processes of apps that take over work.
+struct Own {
+    windows: HashMap<i64, (String, String)>,
+    processes: Vec<u32>,
+}
+
+fn own_desktop() -> Own {
+    let windows = comochi_win::win::list()
         .into_iter()
         .filter(|w| !OWN_APPS.contains(&w.app.as_str()))
         .map(|w| (w.id, (w.app, w.title)))
-        .collect()
+        .collect();
+    let processes = session::of(std::process::id())
+        .map(|mine| {
+            session::processes_in(mine, &HANDOVER_APPS)
+                .into_iter()
+                .map(|(pid, _)| pid)
+                .collect()
+        })
+        .unwrap_or_default();
+    Own { windows, processes }
 }
 
-/// Apps that opened a window on the person's desktop since `before`, or (for
-/// the app just launched) changed one, as a tab added to a browser does.
-/// With `wait`, gives a launch handed over a moment to show up.
-fn escapes(
-    before: &HashMap<i64, (String, String)>,
-    launched: Option<&str>,
-    wait: bool,
-) -> Vec<String> {
+/// Apps that opened a window or started a process on the person's desktop
+/// since `before`, or (for the app just launched) changed a window, as a tab
+/// added to a browser does. With `wait`, gives a launch handed over a moment
+/// to show up.
+fn escapes(before: &Own, launched: Option<&str>, wait: bool) -> Vec<String> {
     let start = Instant::now();
     loop {
+        let now = own_desktop();
         let mut apps: Vec<String> = Vec::new();
-        for (id, (app, title)) in own_windows() {
-            let opened = !before.contains_key(&id);
-            let changed = launched == Some(app.as_str())
-                && before.get(&id).is_some_and(|(_, old)| *old != title);
-            if (opened || changed) && !apps.contains(&app) {
+        let mut add = |app: String| {
+            if !apps.contains(&app) {
                 apps.push(app);
+            }
+        };
+        for (id, (app, title)) in now.windows {
+            let opened = !before.windows.contains_key(&id);
+            let changed = launched == Some(app.as_str())
+                && before
+                    .windows
+                    .get(&id)
+                    .is_some_and(|(_, old)| *old != title);
+            if opened || changed {
+                add(app);
+            }
+        }
+        if let Some(mine) = session::of(std::process::id()) {
+            for (pid, app) in session::processes_in(mine, &HANDOVER_APPS) {
+                if !before.processes.contains(&pid) {
+                    add(app);
+                }
             }
         }
         if !apps.is_empty() || !wait || start.elapsed() >= HANDOVER_WAIT {
@@ -444,7 +489,7 @@ impl SeparateDesktop for Desktop {
             .flatten()
             .map(comochi_core::policy::normalize);
         let watched = request.method == method::ACT || launched.is_some();
-        let before = watched.then(own_windows);
+        let before = watched.then(own_desktop);
         let result = (|| {
             if self.hellos.get(&request.session) != Some(hello) {
                 client.forward(&Request {
