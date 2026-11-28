@@ -14,6 +14,10 @@
 //! | [`power`] | Keeping the machine awake |
 //! | [`dialog`] | Questions for the person |
 //! | [`session`] | Child sessions, the base of the separate desktop |
+//! | [`overlay`] | Highlights, arrows and captions drawn over the screen |
+//! | [`magnify`] | Full-screen zoom and colour filters |
+//! | [`speech`], [`sound`] | Speaking to the person, and chimes |
+//! | [`presenter`] | Implements the engine's `Presenter` from the three above |
 //! | [`logging`] | A log file for programs without a console |
 
 #![cfg(windows)]
@@ -25,16 +29,22 @@ pub mod dialog;
 pub mod focus;
 pub mod input;
 pub mod logging;
+pub mod magnify;
+pub mod overlay;
 pub mod platform;
 pub mod power;
+pub mod presenter;
 pub mod process;
 pub mod session;
 pub mod settle;
+pub mod sound;
+pub mod speech;
 pub mod uia;
 pub mod win;
 
 pub use platform::WindowsPlatform;
 pub use power::WindowsPower;
+pub use presenter::WindowsPresenter;
 pub use windows::core::{Error, Result};
 
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};

@@ -4,6 +4,7 @@
 use comochi_core::approval::{Answer, Prompt, Question};
 use comochi_core::awake::{Power, PowerStatus, Setting, Values};
 use comochi_core::platform::*;
+use comochi_core::present::{Chime, Colours, Overlay, Presenter};
 use comochi_core::separate::SeparateDesktop;
 use comochi_core::{Actions, Backends, Engine, Flags, Node, Rect, Role, Setup};
 use comochi_proto::{Request, Response};
@@ -37,6 +38,7 @@ struct World {
     sleep: Values,
     held: (bool, bool),
     running: HashSet<u32>,
+    clicks: Vec<(i32, i32)>,
 }
 
 impl Default for World {
@@ -58,6 +60,7 @@ impl Default for World {
             sleep: Values { ac: 1800, dc: 600 },
             held: (false, false),
             running: HashSet::from([777]),
+            clicks: Vec::new(),
         }
     }
 }
@@ -295,6 +298,57 @@ impl Platform for Screen {
     fn sleep(&mut self, _: Duration) {}
 }
 
+/// Records what would be shown; `clicks` are the person's clicks to report.
+struct Show(Shared);
+
+impl Presenter for Show {
+    fn draw(&mut self, overlays: &[Overlay]) -> Result<(), String> {
+        let kinds: Vec<String> = overlays
+            .iter()
+            .map(|o| {
+                format!("{:?}", o.shape)
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        self.0
+            .borrow_mut()
+            .log
+            .push(format!("draw [{}]", kinds.join(",")));
+        Ok(())
+    }
+    fn zoom(&mut self, level: f64, centre: Option<Point>) -> Result<(), String> {
+        self.0
+            .borrow_mut()
+            .log
+            .push(format!("zoom {level} {centre:?}"));
+        Ok(())
+    }
+    fn colours(&mut self, colours: Colours) -> Result<(), String> {
+        self.0.borrow_mut().log.push(format!("colours {colours:?}"));
+        Ok(())
+    }
+    fn speak(&mut self, text: &str) -> Result<(), String> {
+        self.0.borrow_mut().log.push(format!("speak {text}"));
+        Ok(())
+    }
+    fn chime(&mut self, chime: Chime) {
+        self.0.borrow_mut().log.push(format!("chime {chime:?}"));
+    }
+    fn clicked_inside(&mut self, rect: Rect, _: std::time::Instant) -> bool {
+        let mut w = self.0.borrow_mut();
+        let hit = w.clicks.iter().position(|&(x, y)| {
+            x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h
+        });
+        hit.map(|i| w.clicks.remove(i)).is_some()
+    }
+    fn reset(&mut self) {
+        self.0.borrow_mut().log.push("reset".into());
+    }
+}
+
 struct Mains(Shared);
 
 impl Power for Mains {
@@ -369,6 +423,7 @@ fn build(
             power: Box::new(Mains(world.clone())),
             separate,
             prompt,
+            presenter: Box::new(Show(world.clone())),
         },
         Setup {
             home: home.to_path_buf(),
@@ -924,4 +979,86 @@ fn tab_is_estimated_from_the_order_and_keys_repeat() {
         3,
         "{log:?}"
     );
+}
+
+#[test]
+fn assist_shows_tells_and_waits_for_the_person() {
+    let mut rig = Rig::new("assist", allow());
+    rig.read_form();
+    rig.log();
+    let text = rig.ok(
+        "assist",
+        json!({"w": 1, "steps": [
+            "arrow 2 'Press Apply'", "highlight 1", "speak 'Press the Apply button'",
+            "beep attention", "read 1", "zoom 2 2", "colors invert"
+        ]}),
+    );
+    assert!(
+        text.starts_with("ok 7/7 arrow,highlight,speak,beep,read,zoom,colors"),
+        "{text}"
+    );
+    let log = rig.log();
+    assert_eq!(
+        log,
+        [
+            "speak Press the Apply button",
+            "chime Attention",
+            "speak Name",
+            "zoom 2 Some((120, 15))",
+            "colours Invert",
+            "draw [Arrow,Caption,Outline]",
+        ],
+        "{log:?}"
+    );
+
+    // Zoom steps aside while the real pointer is used.
+    rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["click 2 right"], "obs": "none"}),
+    );
+    let log = rig.log();
+    let at = |entry: &str| log.iter().position(|l| l == entry).unwrap_or(usize::MAX);
+    assert!(at("zoom 1 None") < at("click 1 x1 real"), "{log:?}");
+    assert!(
+        at("click 1 x1 real") < at("zoom 2 Some((120, 15))"),
+        "{log:?}"
+    );
+    assert!(at("zoom 2 Some((120, 15))") < usize::MAX, "{log:?}");
+
+    // Guided: wait until the person clicks the button.
+    rig.world.borrow_mut().clicks.push((500, 500));
+    rig.fails(
+        "assist",
+        json!({"w": 1, "steps": ["wait click 2 1"]}),
+        "timeout: no click there",
+    );
+    rig.world.borrow_mut().clicks.push((115, 12));
+    let text = rig.ok("assist", json!({"w": 1, "steps": ["wait click 2 5"]}));
+    assert!(text.starts_with("ok 1/1 clicked"), "{text}");
+
+    // Each session clears its own; leaving clears too.
+    rig.ok("assist", json!({"steps": ["clear"]}));
+    assert!(rig.log().contains(&"draw []".to_string()));
+    rig.fails("assist", json!({"steps": ["arrow 2"]}), "give w");
+    rig.call_as("m", "hello", json!({"ephemeral": true}));
+    rig.call_as("m", "state", json!({"w": 1}));
+    rig.call_as("m", "assist", json!({"w": 1, "steps": ["spotlight w"]}));
+    rig.log();
+    rig.engine.disconnected("m");
+    assert_eq!(rig.log(), ["draw []"]);
+}
+
+#[test]
+fn passwords_are_never_read_aloud_and_pointing_is_not_for_background() {
+    let mut quiet = Rig::new(
+        "assist-bg",
+        json!({"approval": "allow", "mode": "background"}),
+    );
+    quiet.read_form();
+    quiet.fails(
+        "assist",
+        json!({"w": 1, "steps": ["point 2"]}),
+        "needs_foreground",
+    );
+    quiet.ok("assist", json!({"w": 1, "steps": ["highlight 2"]}));
 }

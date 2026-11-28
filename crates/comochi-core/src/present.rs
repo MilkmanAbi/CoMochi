@@ -1,0 +1,116 @@
+//! What an operating system backend provides for showing and telling things to
+//! the person: overlays, magnification, colour filters, speech and sounds.
+//! None of it touches the apps.
+
+use crate::model::Rect;
+use crate::platform::{Point, WindowId};
+use std::time::Instant;
+
+/// One thing drawn over the screen. Rectangles are in screen pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// An outline around something.
+    Outline { rect: Rect },
+    /// An arrow pointing at something, from wherever there is room.
+    Arrow { target: Rect },
+    /// Everything but this is dimmed.
+    Spotlight { rect: Rect },
+    /// Words next to something.
+    Caption { near: Rect, text: String },
+}
+
+/// A shape, and the window it belongs to: it moves with that window and hides
+/// while the window is minimised or gone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overlay {
+    pub shape: Shape,
+    pub window: Option<WindowId>,
+    /// The window's frame when the shape was placed.
+    pub frame: Rect,
+}
+
+/// Full-screen colour filters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colours {
+    Normal,
+    Invert,
+    Grayscale,
+    /// Stronger contrast.
+    Contrast,
+}
+
+impl Colours {
+    pub fn parse(text: &str) -> Option<Colours> {
+        Some(match text {
+            "normal" | "off" | "none" => Colours::Normal,
+            "invert" | "inverted" => Colours::Invert,
+            "grayscale" | "greyscale" | "gray" | "grey" => Colours::Grayscale,
+            "contrast" => Colours::Contrast,
+            _ => return None,
+        })
+    }
+}
+
+/// Sounds, each recognisable without looking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chime {
+    /// Something to know.
+    Info,
+    /// Finished.
+    Done,
+    /// The person is needed.
+    Attention,
+    /// Something went wrong.
+    Problem,
+}
+
+impl Chime {
+    pub fn parse(text: &str) -> Option<Chime> {
+        Some(match text {
+            "info" | "progress" => Chime::Info,
+            "done" | "success" => Chime::Done,
+            "attention" | "ask" | "stuck" => Chime::Attention,
+            "problem" | "error" => Chime::Problem,
+            _ => return None,
+        })
+    }
+}
+
+pub trait Presenter {
+    /// Replaces everything drawn with these overlays. Empty clears.
+    fn draw(&mut self, overlays: &[Overlay]) -> Result<(), String>;
+    /// Magnifies the whole screen, centred on a point. 1 is normal.
+    fn zoom(&mut self, level: f64, centre: Option<Point>) -> Result<(), String>;
+    fn colours(&mut self, colours: Colours) -> Result<(), String>;
+    /// Says the text aloud, or hands it to the person's screen reader.
+    fn speak(&mut self, text: &str) -> Result<(), String>;
+    fn chime(&mut self, chime: Chime);
+    /// Whether the person clicked inside `rect` since `since`.
+    fn clicked_inside(&mut self, rect: Rect, since: Instant) -> bool;
+    /// Undoes zoom, colours and overlays.
+    fn reset(&mut self);
+}
+
+/// For engines with nothing to show on, such as tests that do not care.
+#[derive(Default)]
+pub struct Silent;
+
+impl Presenter for Silent {
+    fn draw(&mut self, _: &[Overlay]) -> Result<(), String> {
+        Ok(())
+    }
+    fn zoom(&mut self, _: f64, _: Option<Point>) -> Result<(), String> {
+        Ok(())
+    }
+    fn colours(&mut self, _: Colours) -> Result<(), String> {
+        Ok(())
+    }
+    fn speak(&mut self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn chime(&mut self, _: Chime) {}
+    fn clicked_inside(&mut self, _: Rect, _: Instant) -> bool {
+        false
+    }
+    fn reset(&mut self) {}
+}

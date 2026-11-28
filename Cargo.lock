@@ -203,6 +203,7 @@ dependencies = [
  "comochi-core",
  "comochi-proto",
  "windows",
+ "windows-numerics",
 ]
 
 [[package]]

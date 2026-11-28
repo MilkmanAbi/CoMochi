@@ -10,7 +10,7 @@ use comochi_core::separate::SeparateDesktop;
 use comochi_core::{Backends, Engine, Setup};
 use comochi_ipc::{Connection, Listener};
 use comochi_proto::{method, paths, Request, Response};
-use comochi_win::{dialog, process, WindowsPlatform, WindowsPower};
+use comochi_win::{dialog, process, WindowsPlatform, WindowsPower, WindowsPresenter};
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -139,6 +139,7 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
             power: Box::new(WindowsPower::new()),
             separate,
             prompt,
+            presenter: Box::new(WindowsPresenter::new()),
         },
         Setup {
             home: home.clone(),

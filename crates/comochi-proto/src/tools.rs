@@ -50,6 +50,15 @@ pub fn definitions() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": true}
         },
         {
+            "name": "assist",
+            "description": "Help the person see and do things; touches no app. Steps: \"arrow 5 'Click Send'\", \"highlight|spotlight 5 ['caption']\", \"label @x,y 'text'\", \"clear\", \"zoom 2 [5]\" (1 normal), \"colors invert|grayscale|contrast|normal\", \"speak 'text'\", \"read 5\", \"beep done|attention|problem\", \"point 5\", \"wait click 5 [secs]\". Targets: refs, @x,y, w (the window).",
+            "inputSchema": {"type": "object", "properties": {
+                "w": {"type": "integer"},
+                "steps": {"type": "array", "items": {}}
+            }, "required": ["steps"]},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false}
+        },
+        {
             "name": "mode",
             "description": "Show or set how the PC is shared. takeover (default): use the screen. handsoff: use it, the user will not touch it. background: never take focus or the mouse. separate: your own desktop. close ends the separate desktop. Set it to match what the user asks.",
             "inputSchema": {"type": "object", "properties": {
@@ -90,6 +99,7 @@ mod tests {
             .collect();
         assert_eq!(names, method::AGENT);
         let size = tools.to_string().len();
-        assert!(size < 3000, "tool definitions grew to {size} characters");
+        // About 1,100 tokens for eight tools; detail belongs in the guide.
+        assert!(size < 4200, "tool definitions grew to {size} characters");
     }
 }

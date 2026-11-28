@@ -203,6 +203,16 @@ impl Engine {
             control,
             start: Instant::now(),
         };
+        // Real pointer input lands where it would without magnification, so the
+        // magnifier steps aside while it is used.
+        let zoomed = self.zoom.0 > 1.0
+            && batch.behaviour.input.real_input
+            && parsed.iter().any(|s| !matches!(s, Step::Wait { .. }));
+        if zoomed {
+            if let Err(e) = self.presenter.zoom(1.0, None) {
+                eprintln!("comochi: could not undo the zoom: {e}");
+            }
+        }
         let mut rungs: Vec<String> = Vec::new();
         let mut failure = None;
         for (i, step) in parsed.iter().enumerate() {
@@ -254,6 +264,12 @@ impl Engine {
                     failure = Some((i + 1, parsed[i + 1].describe(), "window closed".into()));
                 }
                 break;
+            }
+        }
+        if zoomed {
+            let (level, centre) = self.zoom;
+            if let Err(e) = self.presenter.zoom(level, centre) {
+                eprintln!("comochi: could not zoom again: {e}");
             }
         }
         // A stop pressed during the last step still counts.

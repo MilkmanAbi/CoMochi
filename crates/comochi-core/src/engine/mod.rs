@@ -7,9 +7,11 @@
 //! | `observe.rs` | `state`, `look` |
 //! | `act.rs` | `act` |
 //! | `control.rs` | `mode`, `awake`, `status`, `hello`, `desktop` |
+//! | `assist.rs` | `assist` |
 
 mod act;
 mod apps;
+mod assist;
 mod control;
 mod observe;
 
@@ -18,8 +20,9 @@ use crate::audit::{self, Entry};
 use crate::awake::{Keeper, Power};
 use crate::config::{Approval, Config};
 use crate::memory::Memory;
-use crate::platform::{Elements, Platform, WindowId, WindowInfo};
+use crate::platform::{Elements, Platform, Point, WindowId, WindowInfo};
 use crate::policy::{Caller, Policy, Tier};
+use crate::present::{Overlay, Presenter};
 use crate::separate::SeparateDesktop;
 use crate::steps::whole;
 use comochi_proto::{method, paths, Content, Mode, Request, Response};
@@ -37,6 +40,7 @@ pub struct Backends {
     /// Absent inside a separate desktop.
     pub separate: Option<Box<dyn SeparateDesktop>>,
     pub prompt: Prompt,
+    pub presenter: Box<dyn Presenter>,
 }
 
 pub struct Setup {
@@ -116,6 +120,11 @@ impl WindowIds {
 
 pub struct Engine {
     platform: Box<dyn Platform>,
+    presenter: Box<dyn Presenter>,
+    /// What each session has drawn on screen.
+    overlays: HashMap<String, Vec<Overlay>>,
+    /// The magnification set with `assist`, to put back after real input.
+    zoom: (f64, Option<Point>),
     separate: Option<Box<dyn SeparateDesktop>>,
     keeper: Keeper,
     approvals: Approvals,
@@ -149,6 +158,9 @@ impl Engine {
         });
         Engine {
             platform: backends.platform,
+            presenter: backends.presenter,
+            overlays: HashMap::new(),
+            zoom: (1.0, None),
             separate: backends.separate,
             keeper: Keeper::new(backends.power, journal),
             approvals: Approvals::new(backends.prompt, setup.answer_wait),
@@ -206,6 +218,7 @@ impl Engine {
         };
         if state.release_on_disconnect {
             self.keeper.abandon(session, Instant::now());
+            self.clear_overlays_of(session);
             self.sessions.remove(session);
             self.policy.forget_session(session);
         }
@@ -229,6 +242,7 @@ impl Engine {
     /// Releases everything held. Call once before exiting.
     pub fn shutdown(&mut self) {
         self.keeper.shutdown();
+        self.presenter.reset();
         if let Some(separate) = &mut self.separate {
             if separate.is_open() {
                 if let Err(e) = separate.close() {
@@ -267,7 +281,13 @@ impl Engine {
         }
         self.session(&call.session).last_used = Instant::now();
 
-        let forwarded = [method::APPS, method::STATE, method::LOOK, method::ACT];
+        let forwarded = [
+            method::APPS,
+            method::STATE,
+            method::LOOK,
+            method::ACT,
+            method::ASSIST,
+        ];
         if self.mode() == Mode::Separate && forwarded.contains(&method) {
             if let Some(separate) = &mut self.separate {
                 let only = self
@@ -286,6 +306,7 @@ impl Engine {
             method::STATE => self.state(&call, params),
             method::LOOK => self.look(&call, params),
             method::ACT => self.act(&call, params),
+            method::ASSIST => self.assist(&call, params),
             method::MODE => self.mode_call(&call, params),
             method::AWAKE => self.awake(&call, params),
             method::STATUS => self.status(params),

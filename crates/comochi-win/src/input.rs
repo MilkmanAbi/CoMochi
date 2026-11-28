@@ -162,6 +162,12 @@ pub fn recent_click(within: Duration) -> Option<POINT> {
     })
 }
 
+/// Where the person last pressed a mouse button, if that was within `within`.
+/// Same as [`recent_click`]; named for waiting on a click.
+pub fn clicked_since(within: Duration) -> Option<POINT> {
+    recent_click(within)
+}
+
 /// Whether the person pressed Alt or the Windows key within `within`.
 pub fn recent_switch_key(within: Duration) -> bool {
     let at = SWITCH_TICK.load(SeqCst);

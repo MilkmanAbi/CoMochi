@@ -217,7 +217,7 @@ mod tests {
         let list = rpc(&mut d, "tools/list", json!({"_meta": meta}));
         assert_eq!(list["result"]["resultType"], "complete");
         assert!(list["result"]["ttlMs"].is_number());
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
 
         let bad = json!({"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}});
         assert_eq!(rpc(&mut d, "tools/list", bad)["error"]["code"], -32022);

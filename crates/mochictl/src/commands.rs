@@ -133,6 +133,15 @@ pub enum Command {
         #[arg(default_value_t = 1)]
         pages: u32,
     },
+    /// Show and tell the person things: "arrow 5 'Click here'", "speak 'Hello'"
+    Assist {
+        /// The window the steps are about
+        #[arg(long)]
+        w: Option<String>,
+        /// One step per argument
+        #[arg(required = true)]
+        steps: Vec<String>,
+    },
     /// Show or set how the PC is shared: takeover, handsoff, background, separate
     Mode {
         set: Option<String>,
@@ -312,6 +321,13 @@ impl Command {
                 direction,
                 pages,
             } => Ok(act(w, json!(["scroll", r, direction, pages]))),
+            Command::Assist { w, steps } => plan(
+                method::ASSIST,
+                given(vec![
+                    ("w", w.clone().map(Value::from)),
+                    ("steps", Some(json!(steps))),
+                ]),
+            ),
             Command::Mode { set, close } => plan(
                 method::MODE,
                 given(vec![

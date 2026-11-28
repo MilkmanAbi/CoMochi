@@ -1,0 +1,302 @@
+//! Overlays: highlights, arrows, dimming and captions drawn over the screen in
+//! one click-through, never-activated, topmost window. Shapes follow the window
+//! they belong to, and hide while it is minimised or gone.
+//!
+//! Everything runs on one thread that owns the window and the Direct2D objects.
+//! The window is not hidden from screen capture: someone helping remotely
+//! should see what the person sees.
+
+mod draw;
+
+use crate::win;
+use comochi_core::present::{Overlay, Shape};
+use comochi_core::Rect;
+use draw::Painter;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Mutex;
+use std::time::Duration;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+    HGDIOBJ,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Accessibility::{
+    NotificationKind_Other, NotificationProcessing_ImportantAll, UiaHostProviderFromHwnd,
+    UiaRaiseNotificationEvent,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, PeekMessageW, RegisterClassW, SetPropW,
+    ShowWindow, UpdateLayeredWindow, MSG, PM_REMOVE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
+};
+
+/// The overlay window's class, so tests and tools can find it.
+pub const CLASS: PCWSTR = w!("CoMochiOverlay");
+/// How often moved windows are noticed.
+const FOLLOW: Duration = Duration::from_millis(150);
+
+enum Order {
+    Show {
+        overlays: Vec<Overlay>,
+        text_scale: f32,
+    },
+    /// Tells the person's screen reader something.
+    Announce(String),
+}
+
+fn sender() -> &'static Mutex<Option<Sender<Order>>> {
+    static SENDER: Mutex<Option<Sender<Order>>> = Mutex::new(None);
+    &SENDER
+}
+
+fn send(order: Order) -> Result<(), String> {
+    let mut slot = sender().lock().map_err(|_| "overlay thread poisoned")?;
+    if slot.is_none() {
+        let (tx, rx) = mpsc::channel();
+        let (ready, started) = mpsc::channel();
+        std::thread::spawn(move || run(rx, ready));
+        started
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "the overlay did not start".to_string())??;
+        *slot = Some(tx);
+    }
+    slot.as_ref()
+        .and_then(|tx| tx.send(order).ok())
+        .ok_or_else(|| "the overlay has stopped".to_string())
+}
+
+/// Replaces what is drawn. Empty clears.
+pub fn show(overlays: &[Overlay], text_scale: f32) -> Result<(), String> {
+    // Nothing to clear if nothing was ever drawn.
+    if overlays.is_empty() && sender().lock().is_ok_and(|s| s.is_none()) {
+        return Ok(());
+    }
+    send(Order::Show {
+        overlays: overlays.to_vec(),
+        text_scale,
+    })
+}
+
+/// Has the person's screen reader say this.
+pub fn announce(text: &str) -> Result<(), String> {
+    send(Order::Announce(text.to_string()))
+}
+
+unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+fn create() -> Result<HWND, String> {
+    unsafe {
+        let instance = GetModuleHandleW(None).map_err(|e| e.message())?;
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: instance.into(),
+            lpszClassName: CLASS,
+            ..Default::default()
+        });
+        let window = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+            CLASS,
+            w!("CoMochi"),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .map_err(|e| e.message())?;
+        // Not a full-screen app: Windows keeps showing its notifications.
+        let _ = SetPropW(
+            window,
+            w!("NonRudeHWND"),
+            Some(HANDLE(std::ptr::dangling_mut())),
+        );
+        Ok(window)
+    }
+}
+
+/// Where each overlay is now: moved with its window, or None if hidden.
+fn placed(overlays: &[Overlay]) -> Vec<Shape> {
+    overlays
+        .iter()
+        .filter_map(|o| {
+            let (dx, dy) = match o.window {
+                None => (0, 0),
+                Some(id) => {
+                    let info = win::info(id)?;
+                    if info.minimized {
+                        return None;
+                    }
+                    (info.rect.x - o.frame.x, info.rect.y - o.frame.y)
+                }
+            };
+            let shift = |r: Rect| Rect {
+                x: r.x + dx,
+                y: r.y + dy,
+                ..r
+            };
+            Some(match &o.shape {
+                Shape::Outline { rect } => Shape::Outline { rect: shift(*rect) },
+                Shape::Arrow { target } => Shape::Arrow {
+                    target: shift(*target),
+                },
+                Shape::Spotlight { rect } => Shape::Spotlight { rect: shift(*rect) },
+                Shape::Caption { near, text } => Shape::Caption {
+                    near: shift(*near),
+                    text: text.clone(),
+                },
+            })
+        })
+        .collect()
+}
+
+/// Paints shapes into the layered window, or hides it.
+fn render(
+    window: HWND,
+    painter: &Painter,
+    shapes: &[Shape],
+    text_scale: f32,
+) -> Result<(), String> {
+    let Some((area, paints)) = painter.plan(shapes, text_scale) else {
+        unsafe {
+            let _ = ShowWindow(window, SW_HIDE);
+        }
+        return Ok(());
+    };
+    unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: area.w,
+                biHeight: -area.h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let result = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(bitmap) => {
+                let old = SelectObject(dc, HGDIOBJ(bitmap.0));
+                let painted = painter.paint(dc, area, &paints).map_err(|e| e.message());
+                let updated = painted.and_then(|()| {
+                    let blend = BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        BlendFlags: 0,
+                        SourceConstantAlpha: 255,
+                        AlphaFormat: AC_SRC_ALPHA as u8,
+                    };
+                    UpdateLayeredWindow(
+                        window,
+                        Some(screen),
+                        Some(&POINT {
+                            x: area.x,
+                            y: area.y,
+                        }),
+                        Some(&SIZE {
+                            cx: area.w,
+                            cy: area.h,
+                        }),
+                        Some(dc),
+                        Some(&POINT::default()),
+                        windows::Win32::Foundation::COLORREF(0),
+                        Some(&blend),
+                        ULW_ALPHA,
+                    )
+                    .map_err(|e| e.message())
+                });
+                SelectObject(dc, old);
+                let _ = DeleteObject(HGDIOBJ(bitmap.0));
+                updated
+            }
+            Err(e) => Err(e.message()),
+        };
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        if result.is_ok() {
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        }
+        result
+    }
+}
+
+fn announce_now(window: HWND, text: &str) {
+    unsafe {
+        if let Ok(provider) = UiaHostProviderFromHwnd(window) {
+            let _ = UiaRaiseNotificationEvent(
+                &provider,
+                NotificationKind_Other,
+                NotificationProcessing_ImportantAll,
+                &windows::core::BSTR::from(text),
+                &windows::core::BSTR::from("CoMochi"),
+            );
+        }
+    }
+}
+
+fn run(orders: Receiver<Order>, ready: Sender<Result<(), String>>) {
+    let started = create().and_then(|window| {
+        Painter::new()
+            .map(|painter| (window, painter))
+            .map_err(|e| e.message())
+    });
+    let (window, painter) = match started {
+        Ok(parts) => {
+            let _ = ready.send(Ok(()));
+            parts
+        }
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
+    let mut current: Vec<Overlay> = Vec::new();
+    let mut scale = 1.0;
+    let mut drawn: Vec<Shape> = Vec::new();
+    loop {
+        match orders.recv_timeout(FOLLOW) {
+            Ok(Order::Show {
+                overlays,
+                text_scale,
+            }) => {
+                current = overlays;
+                scale = text_scale;
+                drawn.clear();
+            }
+            Ok(Order::Announce(text)) => announce_now(window, &text),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let shapes = placed(&current);
+        if shapes != drawn || (drawn.is_empty() && current.is_empty()) {
+            if let Err(e) = render(window, &painter, &shapes, scale) {
+                eprintln!("comochi: overlay: {e}");
+            }
+            drawn = shapes;
+        }
+        unsafe {
+            let mut message = MSG::default();
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
+    }
+}
+
+/// For tests: the overlay window, if one has been made.
+pub fn window() -> Option<HWND> {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowW(CLASS, None) }.ok()
+}

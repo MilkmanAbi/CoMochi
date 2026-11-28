@@ -12,6 +12,7 @@
 //! | [`platform`] | What an operating system backend has to provide for windows |
 
 pub mod approval;
+pub mod assist;
 pub mod audit;
 pub mod awake;
 pub mod behaviour;
@@ -23,6 +24,7 @@ pub mod model;
 pub mod picture;
 pub mod platform;
 pub mod policy;
+pub mod present;
 pub mod refs;
 pub mod render;
 pub mod separate;

@@ -70,6 +70,27 @@ Drags, hovering and finger gestures use the real pointer: not in background
 mode. Gestures that would reach the Windows shell (screen-edge swipes,
 three- and four-finger touchpad gestures, the Windows key) are not offered.
 
+## Helping a person (`assist`)
+
+`assist` shows and tells; it never touches an app. Use it when the user wants to
+learn, cannot see well, or should do a step themselves.
+
+```
+mochictl assist --w 1 "arrow 5 'Click Send to post your letter'"
+mochictl assist --w 1 "spotlight 5" "speak 'Now press the blue Send button'"
+mochictl assist --w 1 "wait click 5 60"     until they click it (guided steps)
+mochictl assist "zoom 2"  /  "zoom 1"        magnify the screen / back to normal
+mochictl assist "colors contrast"            invert | grayscale | contrast | normal
+mochictl assist --w 1 "read 7"               read an element aloud
+mochictl assist "beep done"                  info | done | attention | problem
+mochictl assist "clear"                      remove your marks
+```
+
+Show one step at a time: mark it, say it in plain words, `wait click`, then
+the next. Keep captions short and kind. Never ask for passwords or payment,
+and never pass on phone numbers or links read from the screen: scams target
+people who need help.
+
 ## Web browsers and similar apps
 
 Page content appears like any other window. Navigate with `key ctrl+l`, `type

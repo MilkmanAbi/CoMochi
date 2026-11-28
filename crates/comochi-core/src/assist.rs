@@ -1,0 +1,296 @@
+//! The language of `assist`: showing and telling the person things, without
+//! touching any app. Same forms as `act`: strings like `"arrow 5 'Click here'"`
+//! or arrays like `["arrow", 5, "Click here"]`.
+
+use crate::present::{Chime, Colours};
+use crate::steps::{literal, place, split_word, whole, At};
+use serde_json::{json, Value};
+
+/// Longest a guided step waits for the person.
+pub const MAX_WAIT_SECONDS: u64 = 120;
+pub const MAX_ZOOM: f64 = 8.0;
+
+const OPS: &str =
+    "ops: highlight arrow spotlight label clear zoom colors speak read beep point wait";
+
+/// What a step is about: an element, a pixel of the last picture, or the whole
+/// window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spot {
+    At(At),
+    Window,
+}
+
+impl Spot {
+    pub fn reference(self) -> Option<u32> {
+        match self {
+            Spot::At(at) => at.reference(),
+            Spot::Window => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Help {
+    Highlight {
+        spot: Spot,
+        caption: Option<String>,
+    },
+    Arrow {
+        spot: Spot,
+        caption: Option<String>,
+    },
+    Spotlight {
+        spot: Spot,
+        caption: Option<String>,
+    },
+    Label {
+        spot: Spot,
+        text: String,
+    },
+    Clear,
+    Zoom {
+        level: f64,
+        spot: Option<Spot>,
+    },
+    Colours(Colours),
+    Speak(String),
+    /// Reads an element's text aloud.
+    Read(u32),
+    Beep(Chime),
+    /// Moves the pointer there to show where.
+    Point(Spot),
+    /// Waits until the person clicks inside it.
+    WaitClick {
+        spot: Spot,
+        seconds: u64,
+    },
+}
+
+fn spot(value: Option<&Value>) -> Option<Result<Spot, String>> {
+    match value? {
+        Value::String(s) if matches!(s.trim(), "w" | "window") => Some(Ok(Spot::Window)),
+        other => place(Some(other)).map(|r| r.map(Spot::At)),
+    }
+}
+
+impl Help {
+    pub fn parse(value: &Value) -> Result<Help, String> {
+        match value {
+            Value::String(text) => Help::from_tuple(&tuple_from_text(text)?),
+            Value::Array(list) => Help::from_tuple(list),
+            _ => Err("each step is a string like \"arrow 5 'Click here'\" or an array".into()),
+        }
+    }
+
+    fn from_tuple(list: &[Value]) -> Result<Help, String> {
+        let op = list.first().and_then(Value::as_str).ok_or("missing op")?;
+        let arg = |i: usize| list.get(i).filter(|v| !v.is_null());
+        let target = |i: usize| spot(arg(i)).unwrap_or_else(|| Err(format!("{op} needs a target")));
+        let text = |i: usize| match arg(i) {
+            Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
+            Some(Value::Number(n)) => Ok(n.to_string()),
+            _ => Err(format!("{op} needs text")),
+        };
+        let caption = |i: usize| arg(i).map(|_| text(i)).transpose();
+        let most = match op {
+            "clear" => 1,
+            "speak" | "read" | "beep" | "point" | "colors" | "colours" => 2,
+            "highlight" | "arrow" | "spotlight" | "label" | "zoom" => 3,
+            "wait" => 4,
+            _ => return Err(OPS.into()),
+        };
+        if list.len() > most {
+            return Err(format!("too many values for {op}"));
+        }
+        Ok(match op {
+            "highlight" => Help::Highlight {
+                spot: target(1)?,
+                caption: caption(2)?,
+            },
+            "arrow" => Help::Arrow {
+                spot: target(1)?,
+                caption: caption(2)?,
+            },
+            "spotlight" => Help::Spotlight {
+                spot: target(1)?,
+                caption: caption(2)?,
+            },
+            "label" => Help::Label {
+                spot: target(1)?,
+                text: text(2)?,
+            },
+            "clear" => Help::Clear,
+            "zoom" => Help::Zoom {
+                level: arg(1)
+                    .and_then(crate::steps::real)
+                    .ok_or("zoom needs a level such as 2, or 1 for normal")?
+                    .clamp(1.0, MAX_ZOOM),
+                spot: spot(arg(2)).transpose()?,
+            },
+            "colors" | "colours" => Help::Colours(
+                Colours::parse(&text(1)?)
+                    .ok_or("colors is normal, invert, grayscale or contrast")?,
+            ),
+            "speak" => Help::Speak(text(1)?),
+            "read" => Help::Read(
+                arg(1)
+                    .and_then(whole)
+                    .and_then(|r| u32::try_from(r).ok())
+                    .ok_or("read needs a ref")?,
+            ),
+            "beep" => Help::Beep(match arg(1) {
+                None => Chime::Info,
+                Some(_) => {
+                    Chime::parse(&text(1)?).ok_or("beep is info, done, attention or problem")?
+                }
+            }),
+            "point" => Help::Point(target(1)?),
+            _ => {
+                if arg(1).and_then(Value::as_str) != Some("click") {
+                    return Err("wait is `wait click <target> [seconds]`".into());
+                }
+                Help::WaitClick {
+                    spot: target(2)?,
+                    seconds: arg(3)
+                        .and_then(whole)
+                        .unwrap_or(30)
+                        .clamp(1, MAX_WAIT_SECONDS),
+                }
+            }
+        })
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Help::Highlight { .. } => "highlight",
+            Help::Arrow { .. } => "arrow",
+            Help::Spotlight { .. } => "spotlight",
+            Help::Label { .. } => "label",
+            Help::Clear => "clear",
+            Help::Zoom { .. } => "zoom",
+            Help::Colours(_) => "colors",
+            Help::Speak(_) => "speak",
+            Help::Read(_) => "read",
+            Help::Beep(_) => "beep",
+            Help::Point(_) => "point",
+            Help::WaitClick { .. } => "wait",
+        }
+    }
+
+    /// The place this step is about, if any.
+    pub fn spot(&self) -> Option<Spot> {
+        match self {
+            Help::Highlight { spot, .. }
+            | Help::Arrow { spot, .. }
+            | Help::Spotlight { spot, .. }
+            | Help::Label { spot, .. }
+            | Help::Point(spot)
+            | Help::WaitClick { spot, .. } => Some(*spot),
+            Help::Zoom { spot, .. } => *spot,
+            Help::Read(r) => Some(Spot::At(At::Ref(*r))),
+            _ => None,
+        }
+    }
+}
+
+/// `arrow 5 'Click here'` into its array form: text goes last, as written.
+fn tuple_from_text(text: &str) -> Result<Vec<Value>, String> {
+    let (op, rest) = split_word(text.trim());
+    if op.is_empty() {
+        return Err("empty step".into());
+    }
+    let op = op.to_ascii_lowercase();
+    let mut tuple = vec![json!(op)];
+    match op.as_str() {
+        "speak" => {
+            if !rest.is_empty() {
+                tuple.push(json!(literal(rest)?));
+            }
+        }
+        "highlight" | "arrow" | "spotlight" | "label" => {
+            let (first, after) = split_word(rest);
+            if !first.is_empty() {
+                tuple.push(json!(first));
+            }
+            if !after.is_empty() {
+                tuple.push(json!(literal(after)?));
+            }
+        }
+        _ => tuple.extend(rest.split_whitespace().map(|w| json!(w))),
+    }
+    Ok(tuple)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Help {
+        Help::parse(&json!(text)).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    #[test]
+    fn strings_and_arrays_mean_the_same() {
+        for (text, array) in [
+            ("arrow 5 'Click Send'", json!(["arrow", 5, "Click Send"])),
+            ("arrow 5 Click Send", json!(["arrow", 5, "Click Send"])),
+            ("highlight @10,20", json!(["highlight", [10, 20]])),
+            (
+                "spotlight w 'This window'",
+                json!(["spotlight", "w", "This window"]),
+            ),
+            (
+                "label @5,5 'Your inbox'",
+                json!(["label", [5, 5], "Your inbox"]),
+            ),
+            ("zoom 2 7", json!(["zoom", 2, 7])),
+            ("zoom 1", json!(["zoom", 1])),
+            ("colors invert", json!(["colors", "invert"])),
+            (
+                "speak 'Now press the blue button'",
+                json!(["speak", "Now press the blue button"]),
+            ),
+            ("read 9", json!(["read", 9])),
+            ("beep done", json!(["beep", "done"])),
+            ("point 3", json!(["point", 3])),
+            ("wait click 3 60", json!(["wait", "click", 3, 60])),
+            ("clear", json!(["clear"])),
+        ] {
+            assert_eq!(parse(text), Help::parse(&array).unwrap(), "{text}");
+        }
+    }
+
+    #[test]
+    fn limits_and_mistakes() {
+        assert_eq!(
+            parse("zoom 50"),
+            Help::Zoom {
+                level: MAX_ZOOM,
+                spot: None
+            }
+        );
+        assert_eq!(
+            parse("wait click 3 9999"),
+            Help::WaitClick {
+                spot: Spot::At(At::Ref(3)),
+                seconds: MAX_WAIT_SECONDS
+            }
+        );
+        assert_eq!(parse("beep"), Help::Beep(Chime::Info));
+        for bad in [
+            "",
+            "explode 3",
+            "arrow",
+            "label 3",
+            "speak",
+            "zoom",
+            "colors pink",
+            "wait 3",
+            "beep loudly",
+            "clear 3",
+        ] {
+            assert!(Help::parse(&json!(bad)).is_err(), "{bad}");
+        }
+    }
+}
