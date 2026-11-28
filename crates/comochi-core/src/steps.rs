@@ -10,7 +10,9 @@ pub const MAX_WAIT_SECONDS: u64 = 20;
 pub const MAX_REPEAT: u32 = 50;
 
 const OPS: &str =
-    "ops: click type set key tab scroll drag hover tap hold swipe pinch rotate invoke wait";
+    "ops: click type set key tab scroll drag hover tap hold swipe pinch rotate draw invoke wait";
+/// Most points in one `draw`.
+pub const MAX_PEN_POINTS: usize = 120;
 
 /// Where a step acts: an element, or a pixel of the last picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +101,12 @@ pub enum Step {
         at: At,
         degrees: f64,
     },
+    /// Pen strokes. Inside an element, points are percent of its box (0 to
+    /// 100); otherwise they are pixels of the last picture.
+    Draw {
+        within: Option<u32>,
+        strokes: Vec<Vec<(f64, f64)>>,
+    },
     Invoke {
         target: u32,
         action: String,
@@ -178,6 +186,9 @@ impl Step {
             Some(Value::Number(n)) => Ok(n.to_string()),
             _ => Err(format!("{op} needs text")),
         };
+        if op == "draw" {
+            return draw(&list[1..]);
+        }
         let most = match op {
             "swipe" => 5,
             "click" | "scroll" | "wait" | "drag" | "pinch" => 4,
@@ -323,6 +334,7 @@ impl Step {
             Step::Swipe { .. } => "swipe",
             Step::Pinch { .. } => "pinch",
             Step::Rotate { .. } => "rotate",
+            Step::Draw { .. } => "draw",
             Step::Invoke { .. } => "invoke",
             Step::Wait { .. } => "wait",
         }
@@ -341,6 +353,7 @@ impl Step {
             | Step::Rotate { at, .. } => at.reference(),
             Step::Drag { from, to, .. } => from.reference().or(to.reference()),
             Step::Type { target, .. } => *target,
+            Step::Draw { within, .. } => *within,
             Step::Set { target, .. } | Step::Tab { target } | Step::Invoke { target, .. } => {
                 Some(*target)
             }
@@ -363,6 +376,7 @@ impl Step {
                 | Step::Swipe { .. }
                 | Step::Pinch { .. }
                 | Step::Rotate { .. }
+                | Step::Draw { .. }
         )
     }
 
@@ -373,6 +387,59 @@ impl Step {
             None => self.name().to_string(),
         }
     }
+}
+
+/// `draw 7 10,50 40,20 | 60,20 90,50`: strokes split by `|`; a leading ref
+/// makes the points percent of that element's box.
+fn draw(items: &[Value]) -> Result<Step, String> {
+    let usage =
+        "draw is `draw <ref> x,y x,y ...` (percent of the element) or `draw @x,y @x,y ...` \
+                 (picture pixels); `|` starts a new stroke";
+    let mut items = items.iter().peekable();
+    let within = match items.peek() {
+        Some(Value::Number(_)) => Some(whole(items.next().unwrap())),
+        Some(Value::String(s)) if s.trim().parse::<u32>().is_ok() => {
+            Some(whole(items.next().unwrap()))
+        }
+        _ => None,
+    }
+    .map(|r| r.and_then(|r| u32::try_from(r).ok()).ok_or(usage))
+    .transpose()?;
+    let mut strokes: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
+    for item in items {
+        let point = match item {
+            Value::String(s) if s.trim() == "|" => {
+                if strokes.last().is_some_and(|s| !s.is_empty()) {
+                    strokes.push(Vec::new());
+                }
+                continue;
+            }
+            Value::String(s) => match pixel(s) {
+                Ok(At::Pixel(x, y)) => (x, y),
+                _ => return Err(usage.into()),
+            },
+            Value::Array(p) => match (p.first().and_then(real), p.get(1).and_then(real)) {
+                (Some(x), Some(y)) => (x, y),
+                _ => return Err(usage.into()),
+            },
+            _ => return Err(usage.into()),
+        };
+        if within.is_some() && !(0.0..=100.0).contains(&point.0)
+            || within.is_some() && !(0.0..=100.0).contains(&point.1)
+        {
+            return Err("points inside an element are percent, 0 to 100".into());
+        }
+        strokes.last_mut().expect("a stroke").push(point);
+    }
+    strokes.retain(|s| !s.is_empty());
+    let points: usize = strokes.iter().map(Vec::len).sum();
+    if points == 0 {
+        return Err(usage.into());
+    }
+    if points > MAX_PEN_POINTS {
+        return Err(format!("at most {MAX_PEN_POINTS} points in one draw"));
+    }
+    Ok(Step::Draw { within, strokes })
 }
 
 pub(crate) fn pixel(text: &str) -> Result<At, String> {
@@ -637,5 +704,41 @@ mod tests {
         }
         assert!(Step::parse(&json!(7)).is_err());
         assert!(Step::parse(&json!(["click", 1, "left", 1, 2])).is_err());
+    }
+
+    #[test]
+    fn pen_strokes_inside_an_element_or_on_the_picture() {
+        assert_eq!(
+            parse("draw 7 10,50 40,20 | 60,20 90,50"),
+            Step::Draw {
+                within: Some(7),
+                strokes: vec![
+                    vec![(10.0, 50.0), (40.0, 20.0)],
+                    vec![(60.0, 20.0), (90.0, 50.0)]
+                ],
+            }
+        );
+        assert_eq!(
+            Step::parse(&json!(["draw", [5, 6], [7, 8]])).unwrap(),
+            Step::Draw {
+                within: None,
+                strokes: vec![vec![(5.0, 6.0), (7.0, 8.0)]],
+            }
+        );
+        assert_eq!(
+            parse("draw @5,6 @7,8"),
+            Step::parse(&json!(["draw", [5, 6], [7, 8]])).unwrap()
+        );
+        assert!(parse("draw 3 50,50").needs_real_input());
+        assert_eq!(parse("draw 3 50,50").target(), Some(3));
+        for bad in [
+            "draw",
+            "draw 3",
+            "draw 3 150,20",
+            "draw 3 | |",
+            "draw hello",
+        ] {
+            assert!(Step::parse(&json!(bad)).is_err(), "{bad}");
+        }
     }
 }

@@ -91,6 +91,10 @@ pub enum Gesture {
         at: Point,
         degrees: f64,
     },
+    /// Pen strokes, each a line through its points.
+    Draw {
+        strokes: Vec<Vec<Point>>,
+    },
 }
 
 /// Which input routes an action may use.

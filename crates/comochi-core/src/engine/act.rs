@@ -203,16 +203,6 @@ impl Engine {
             control,
             start: Instant::now(),
         };
-        // Real pointer input lands where it would without magnification, so the
-        // magnifier steps aside while it is used.
-        let zoomed = self.zoom.0 > 1.0
-            && batch.behaviour.input.real_input
-            && parsed.iter().any(|s| !matches!(s, Step::Wait { .. }));
-        if zoomed {
-            if let Err(e) = self.presenter.zoom(1.0, None) {
-                eprintln!("comochi: could not undo the zoom: {e}");
-            }
-        }
         let mut rungs: Vec<String> = Vec::new();
         let mut failure = None;
         for (i, step) in parsed.iter().enumerate() {
@@ -264,12 +254,6 @@ impl Engine {
                     failure = Some((i + 1, parsed[i + 1].describe(), "window closed".into()));
                 }
                 break;
-            }
-        }
-        if zoomed {
-            let (level, centre) = self.zoom;
-            if let Err(e) = self.presenter.zoom(level, centre) {
-                eprintln!("comochi: could not zoom again: {e}");
             }
         }
         // A stop pressed during the last step still counts.
@@ -341,6 +325,58 @@ impl Engine {
             return Err(Refusal::new("outside", "that point is not in the window"));
         }
         Ok((x, y))
+    }
+
+    /// Screen points for pen strokes: percent of an element's box, or pixels
+    /// of the last picture. All inside the window.
+    fn pen_points(
+        &mut self,
+        batch: &Batch<'_>,
+        within: Option<u32>,
+        strokes: &[Vec<(f64, f64)>],
+    ) -> Result<Vec<Vec<Point>>, Refusal> {
+        let Some(r) = within else {
+            return strokes
+                .iter()
+                .map(|s| {
+                    s.iter()
+                        .map(|&(x, y)| self.point(batch, At::Pixel(x, y)))
+                        .collect()
+                })
+                .collect();
+        };
+        let handle = self.target(batch, r)?;
+        let rect = self
+            .elements(batch)?
+            .reveal(handle)
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| Refusal::new("no_area", "element has no area on screen"))?;
+        let window = self
+            .platform
+            .window(batch.info.id)
+            .ok_or_else(|| Refusal::new("gone", "the window closed"))?
+            .rect;
+        // Kept a pixel inside the box, so 100% stays on the element.
+        let place = |(px, py): (f64, f64)| -> Point {
+            (
+                rect.x + ((rect.w - 1) as f64 * px / 100.0).round() as i32,
+                rect.y + ((rect.h - 1) as f64 * py / 100.0).round() as i32,
+            )
+        };
+        let points: Vec<Vec<Point>> = strokes
+            .iter()
+            .map(|s| s.iter().copied().map(place).collect())
+            .collect();
+        let outside = points.iter().flatten().any(|&(x, y)| {
+            x < window.x || y < window.y || x >= window.x + window.w || y >= window.y + window.h
+        });
+        if outside {
+            return Err(Refusal::new(
+                "outside",
+                "part of the element is outside the window; scroll it into view",
+            ));
+        }
+        Ok(points)
     }
 
     /// Runs one step and waits for the UI to react. Returns the route used.
@@ -555,6 +591,11 @@ impl Engine {
                     degrees: *degrees,
                 };
                 self.platform.gesture(window, &gesture, rules)
+            }
+            Step::Draw { within, strokes } => {
+                let strokes = self.pen_points(batch, *within, strokes)?;
+                self.platform
+                    .gesture(window, &Gesture::Draw { strokes }, rules)
             }
             Step::Wait { .. } => unreachable!("handled above"),
         }?;

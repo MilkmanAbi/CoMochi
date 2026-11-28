@@ -7,6 +7,7 @@
 //! if another window comes to the front.
 
 use super::real::ensure_front;
+use crate::magnify;
 use crate::win;
 use comochi_core::platform::{Acted, Point, Refusal};
 use std::sync::OnceLock;
@@ -82,11 +83,11 @@ fn inject(frame: &[POINTER_TOUCH_INFO]) -> Result<(), Refusal> {
     }
 }
 
-fn in_front(window: HWND) -> bool {
+pub(super) fn in_front(window: HWND) -> bool {
     win::belongs_to(unsafe { GetForegroundWindow() }, window)
 }
 
-fn inside(window: HWND, (x, y): Point) -> bool {
+pub(super) fn inside(window: HWND, (x, y): Point) -> bool {
     let r = win::frame_rect(window);
     x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
 }
@@ -110,7 +111,10 @@ fn play(window: HWND, paths: &[Vec<Point>], hold: Duration) -> Result<(), Refusa
             return Err(Refusal::new("covered", "another window is over that point"));
         }
     }
+    let area = magnify::around(paths.iter().flatten().copied());
     let frame = |i: usize, flags: POINTER_FLAGS| -> Vec<POINTER_TOUCH_INFO> {
+        // Fingers reach only what the magnified screen shows.
+        magnify::fit(area);
         paths
             .iter()
             .enumerate()

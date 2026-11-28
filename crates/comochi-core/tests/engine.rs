@@ -1045,19 +1045,15 @@ fn assist_shows_tells_and_waits_for_the_person() {
         "{log:?}"
     );
 
-    // Zoom steps aside while the real pointer is used.
+    // The zoom stays on while the real pointer is used: the backend maps input
+    // onto the magnified screen.
     rig.ok(
         "act",
         json!({"w": 1, "steps": ["click 2 right"], "obs": "none"}),
     );
     let log = rig.log();
-    let at = |entry: &str| log.iter().position(|l| l == entry).unwrap_or(usize::MAX);
-    assert!(at("zoom 1 None") < at("click 1 x1 real"), "{log:?}");
-    assert!(
-        at("click 1 x1 real") < at("zoom 2 Some((120, 15))"),
-        "{log:?}"
-    );
-    assert!(at("zoom 2 Some((120, 15))") < usize::MAX, "{log:?}");
+    assert!(log.iter().any(|l| l == "click 1 x1 real"), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("zoom")), "{log:?}");
 
     // Guided: wait until the person clicks the button.
     rig.world.borrow_mut().clicks.push((500, 500));

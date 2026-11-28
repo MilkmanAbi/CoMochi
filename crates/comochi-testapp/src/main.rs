@@ -35,6 +35,7 @@ mod app {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         TrackMouseEvent, TME_HOVER, TRACKMOUSEEVENT,
     };
+    use windows::Win32::UI::Input::Pointer::GetPointerType;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const EDIT: i32 = 101;
@@ -61,6 +62,8 @@ mod app {
         start: (i32, i32),
         last: (i32, i32),
         since: Instant,
+        moves: u32,
+        pen: bool,
     }
 
     thread_local! {
@@ -97,12 +100,16 @@ mod app {
             WM_POINTERDOWN => {
                 CONTACTS.with_borrow_mut(|c| {
                     let at = screen_point(lparam);
+                    let mut kind = POINTER_INPUT_TYPE(0);
+                    let _ = unsafe { GetPointerType(id, &mut kind) };
                     c.insert(
                         id,
                         Contact {
                             start: at,
                             last: at,
                             since: Instant::now(),
+                            moves: 0,
+                            pen: kind == PT_PEN,
                         },
                     );
                 });
@@ -112,12 +119,22 @@ mod app {
                 CONTACTS.with_borrow_mut(|c| {
                     if let Some(contact) = c.get_mut(&id) {
                         contact.last = screen_point(lparam);
+                        contact.moves += 1;
                     }
                 });
                 return LRESULT(0);
             }
             WM_POINTERUP => {
                 let finished = CONTACTS.with_borrow_mut(|c| c.remove(&id));
+                if let Some(stroke) = finished.as_ref().filter(|c| c.pen) {
+                    log(&format!(
+                        "pad:pen moved={},{} moves={}",
+                        stroke.last.0 - stroke.start.0,
+                        stroke.last.1 - stroke.start.1,
+                        stroke.moves
+                    ));
+                    return LRESULT(0);
+                }
                 let empty = CONTACTS.with_borrow(|c| c.is_empty());
                 if let Some(contact) = finished {
                     TOUCHES.with_borrow_mut(|t| t.push(contact));

@@ -7,6 +7,7 @@
 //! silently does nothing on purpose.
 
 pub mod keys;
+mod pen;
 mod posted;
 mod real;
 mod touch;
@@ -461,6 +462,11 @@ pub fn gesture(window: HWND, gesture: &Gesture, rules: InputRules) -> Acted {
         | Gesture::Swipe { at, .. }
         | Gesture::Pinch { at, .. }
         | Gesture::Rotate { at, .. } => *at,
+        Gesture::Draw { strokes } => strokes
+            .first()
+            .and_then(|s| s.first())
+            .copied()
+            .ok_or_else(|| Refusal::new("bad_gesture", "nothing to draw"))?,
     };
     let surface = surface_at(window, at.0, at.1);
     if let Gesture::Wheel {
@@ -493,6 +499,7 @@ pub fn gesture(window: HWND, gesture: &Gesture, rules: InputRules) -> Acted {
         Gesture::Swipe { at, by, fingers } => touch::swipe(surface, *at, *by, *fingers),
         Gesture::Pinch { at, scale } => touch::pinch(surface, *at, *scale),
         Gesture::Rotate { at, degrees } => touch::rotate(surface, *at, *degrees),
+        Gesture::Draw { strokes } => pen::draw(surface, strokes),
         Gesture::Wheel { .. } => unreachable!("handled above"),
     }
 }

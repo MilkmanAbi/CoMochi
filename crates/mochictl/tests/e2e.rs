@@ -875,6 +875,10 @@ fn gestures_with_real_input() {
             "pad:touch fingers=2 moved=-",
         ),
         (vec![format!("rotate {pad} 60")], "turn="),
+        (
+            vec![format!("draw {pad} 10,30 90,70 | 10,70 90,30")],
+            "pad:pen moved=",
+        ),
     ] {
         let before = fixture.log().lines().count();
         let result = mcp.ok("act", json!({"w": w, "steps": steps, "obs": "none"}));

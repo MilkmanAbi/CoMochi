@@ -82,6 +82,9 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
 /// Moves the pointer to a screen position. Sent as input (not `SetCursorPos`)
 /// so it is marked as software's, not the person's.
 fn move_to(x: i32, y: i32) -> Result<(), Refusal> {
+    // Mouse positions stay on the desktop under the magnifier; bring the spot
+    // into view so the person sees it.
+    crate::magnify::fit_point((x, y));
     let metric = |m| unsafe { GetSystemMetrics(m) };
     let (left, top) = (metric(SM_XVIRTUALSCREEN), metric(SM_YVIRTUALSCREEN));
     let (width, height) = (metric(SM_CXVIRTUALSCREEN), metric(SM_CYVIRTUALSCREEN));
@@ -245,6 +248,8 @@ pub fn drag(window: HWND, from: (i32, i32), to: (i32, i32), button: Button) -> A
     if to.0 < r.x || to.1 < r.y || to.0 >= r.x + r.w || to.1 >= r.y + r.h {
         return Err(Refusal::new("outside", "drags end inside the same window"));
     }
+    // Both ends in view under the magnifier, before the button goes down.
+    crate::magnify::fit(crate::magnify::around([from, to]));
     aim(window, from.0, from.1)?;
     let (down, up) = match button {
         Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
