@@ -101,6 +101,33 @@ pub trait Presenter {
     fn quiet(&mut self) -> Option<String> {
         None
     }
+    /// Shows the guide panel, or hides it with `None`.
+    fn panel(&mut self, _panel: Option<&Panel>) -> Result<(), String> {
+        Ok(())
+    }
+    /// Panel buttons pressed since the last call, by index.
+    fn panel_presses(&mut self) -> Vec<usize> {
+        Vec::new()
+    }
+    /// Where the panel is, while it shows.
+    fn panel_rect(&mut self) -> Option<Rect> {
+        None
+    }
+    /// Where the person last clicked, if since `since`.
+    fn last_click(&mut self, _since: Instant) -> Option<Point> {
+        None
+    }
+}
+
+/// A small window beside a control: what to do, in large text, with buttons.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    /// A short line above, such as "Step 2 of 4".
+    pub heading: String,
+    pub text: String,
+    pub buttons: Vec<String>,
+    /// The control it is about, on screen; the panel goes beside it.
+    pub near: Option<Rect>,
 }
 
 /// For engines with nothing to show on, such as tests that do not care.

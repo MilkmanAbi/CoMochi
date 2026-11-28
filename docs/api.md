@@ -10,6 +10,7 @@ reply text.
 | `look` | `look` | `mochictl look` |
 | `act` | `act` | `mochictl act`, `click`, `type`, `set`, `key`, `scroll` |
 | `assist` | `assist` | `mochictl assist` |
+| `guide` | `guide` | `mochictl walk` |
 | `notify` | `notify` | `mochictl notify` |
 | `mode` | `mode` | `mochictl mode` |
 | `awake` | `awake` | `mochictl awake` |
@@ -50,6 +51,7 @@ is sent and says so.
 | `at` | Crop to an element |
 | `size` | `s` (768 px, default), `m` (1280), `l` (1568) |
 | `marks` | Draw element numbers |
+| `text` | The words in the window, read by OCR on the computer, with `@x,y` points, instead of the picture |
 
 MCP gets a JPEG. The command line saves it and prints the path (`--out` to
 choose it); only the latest 20 are kept.
@@ -61,6 +63,12 @@ choose it); only the latest 20 are kept.
 | `w` | Window |
 | `steps` | Up to 40 steps, each a string or an array |
 | `obs` | What to return afterwards: `delta` (default), `state`, `none` |
+
+A target is a ref from `state`, `@x,y` (a point of the last picture or of
+`look --text`), or a name: `"Save"`, `button:Save`, `edit:"First name"`,
+`#automationId`. Names need no `state` first and are looked up when their step
+runs. Acting needs the whole name; when only part of a name matches, or several
+controls match, the reply lists them with refs instead of guessing.
 
 | String | Array |
 |---|---|
@@ -114,6 +122,19 @@ pressure, so ink and signature boxes take it as handwriting.
 ## assist
 
 `w` (the window) and `steps`, up to 20. See [assist.md](assist.md).
+
+## guide
+
+| Parameter | Meaning |
+|---|---|
+| `w`, `steps` | Start a guide: up to 30 steps like `"button:Save 'Press Save'"` |
+| `title`, `speak`, `focus` | A short title on the panel; read steps aloud; dim the rest |
+| `id`, `wait` | Wait up to 20 s for news about a running guide |
+| `stop` | End it |
+
+Replies: `g1 started: step 1 of 3`, `g1 step 2/3 waiting: "..."` (with `the
+user pressed I'm lost`, or clicks elsewhere), `g1 done: ...`, `g1 stopped at
+step 2: ...`. See [assist.md](assist.md).
 
 ## notify
 

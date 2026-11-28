@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_secs(1);
+const GUIDE_TICK: Duration = Duration::from_millis(100);
 /// With no client and nothing held, the daemon leaves after this long.
 const IDLE_EXIT: Duration = Duration::from_secs(30 * 60);
 
@@ -160,7 +161,13 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
     // A worker never touches the machine's power settings.
     let mut watching = role == Role::Worker;
     loop {
-        match jobs.recv_timeout(TICK) {
+        // A guide on screen is watched closely; everything else once a second.
+        let wake = if engine.guide_running() {
+            GUIDE_TICK
+        } else {
+            TICK
+        };
+        match jobs.recv_timeout(wake) {
             Ok(Job::Call {
                 request,
                 host,
@@ -195,6 +202,9 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if engine.guide_running() {
+            engine.drive_guide();
         }
         if last_tick.elapsed() >= TICK {
             engine.tick();

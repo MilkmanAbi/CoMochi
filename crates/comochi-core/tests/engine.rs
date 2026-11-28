@@ -5,7 +5,7 @@ use comochi_core::approval::{Answer, Prompt, Question};
 use comochi_core::awake::{Power, PowerStatus, Setting, Values};
 use comochi_core::notify::{Notice, Reply};
 use comochi_core::platform::*;
-use comochi_core::present::{Chime, Colours, Overlay, Presenter};
+use comochi_core::present::{Chime, Colours, Overlay, Panel, Presenter};
 use comochi_core::separate::SeparateDesktop;
 use comochi_core::{Actions, Backends, Engine, Flags, Node, Rect, Role, Setup};
 use comochi_proto::{Request, Response};
@@ -42,6 +42,9 @@ struct World {
     clicks: Vec<(i32, i32)>,
     replies: Vec<(u64, Reply)>,
     stop_by_key: bool,
+    /// The person's last click anywhere, and presses on the guide panel.
+    last_click: Option<(i32, i32)>,
+    presses: Vec<usize>,
     shown: u64,
     uac: bool,
 }
@@ -68,6 +71,8 @@ impl Default for World {
             clicks: Vec::new(),
             replies: Vec::new(),
             stop_by_key: false,
+            last_click: None,
+            presses: Vec::new(),
             shown: 0,
             uac: false,
         }
@@ -376,6 +381,20 @@ impl Presenter for Show {
     }
     fn dismiss(&mut self, id: u64) {
         self.0.borrow_mut().log.push(format!("dismiss n{id}"));
+    }
+    fn panel(&mut self, panel: Option<&Panel>) -> Result<(), String> {
+        let entry = match panel {
+            Some(p) => format!("panel {}: {} {:?}", p.heading, p.text, p.buttons),
+            None => "panel hidden".into(),
+        };
+        self.0.borrow_mut().log.push(entry);
+        Ok(())
+    }
+    fn panel_presses(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.0.borrow_mut().presses)
+    }
+    fn last_click(&mut self, _: std::time::Instant) -> Option<Point> {
+        self.0.borrow_mut().last_click.take()
     }
     /// A person can only answer cards that are on screen.
     fn replies(&mut self) -> Vec<(u64, Reply)> {
@@ -1288,4 +1307,90 @@ fn elements_are_found_by_name_without_reading_the_window_first() {
         "act",
         json!({"w": 1, "steps": ["wait gone \"Not here\""], "obs": "none"}),
     );
+}
+
+#[test]
+fn a_guide_waits_for_the_person_and_helps_when_they_go_wrong() {
+    let mut rig = Rig::new("guide", allow());
+    rig.ok("apps", json!({}));
+    let started = rig.ok(
+        "guide",
+        json!({"w": 1, "title": "Saving", "speak": true, "steps": [
+            "edit:Name 'Type your name in the box' done:typed",
+            "button:Apply 'Press Apply to keep it'",
+            "w 'Look at the message at the bottom, then press Done' done:next"
+        ]}),
+    );
+    assert!(started.starts_with("g1 started: step 1 of 3"), "{started}");
+    let log = rig.log();
+    assert!(
+        log.iter()
+            .any(|l| l
+                .starts_with("panel CoMochi \u{00B7} Saving \u{00B7} Step 1 of 3: Type your name")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter().any(|l| l == "speak Type your name in the box"),
+        "{log:?}"
+    );
+    // The person types; the guide notices on its own.
+    rig.world.borrow_mut().value = "Ann".into();
+    let news = rig.ok("guide", json!({"id": 1, "wait": 5}));
+    assert!(
+        news.starts_with("g1 step 2/3 waiting: \"Press Apply"),
+        "{news}"
+    );
+    // A click beside the button gets a gentle word, not a step forward.
+    rig.world.borrow_mut().clicks.push((5, 5));
+    rig.world.borrow_mut().last_click = Some((5, 5));
+    rig.engine.drive_guide();
+    let log = rig.log();
+    assert!(log.iter().any(|l| l.contains("Not that one.")), "{log:?}");
+    // "I'm lost" reaches the agent once.
+    rig.world.borrow_mut().presses.push(2);
+    let news = rig.ok("guide", json!({"id": 1, "wait": 2}));
+    assert!(news.contains("I'm lost"), "{news}");
+    assert!(!rig.ok("guide", json!({"id": 1})).contains("I'm lost"));
+    // "Do it for me" presses Apply under the usual rules.
+    rig.world.borrow_mut().presses.push(1);
+    let news = rig.ok("guide", json!({"id": 1, "wait": 2}));
+    assert!(news.starts_with("g1 step 3/3"), "{news}");
+    assert_eq!(rig.world.borrow().status, "applied Ann");
+    // Done, next.
+    rig.world.borrow_mut().presses.push(0);
+    let news = rig.ok("guide", json!({"id": 1, "wait": 2}));
+    assert_eq!(news, "g1 done: the user finished all 3 steps");
+    assert!(rig.log().iter().any(|l| l.contains("All done")));
+}
+
+#[test]
+fn the_stop_key_and_a_departing_agent_end_a_guide() {
+    let mut rig = Rig::new("guide-stop", allow());
+    rig.ok("apps", json!({}));
+    rig.ok("guide", json!({"w": 1, "steps": ["Apply 'Press Apply'"]}));
+    rig.world.borrow_mut().replies.push((0, Reply::Stop));
+    let news = rig.ok("guide", json!({"id": 1, "wait": 1}));
+    assert!(
+        news.contains("stopped at step 1: the user stopped it"),
+        "{news}"
+    );
+    assert!(rig.log().iter().any(|l| l == "panel hidden"));
+    // A missing first control is refused at once.
+    let mut rig = Rig::new("guide-missing", allow());
+    rig.ok("apps", json!({}));
+    rig.fails(
+        "guide",
+        json!({"w": 1, "steps": ["Print 'Press Print'"]}),
+        "step 1: not_found",
+    );
+    // An agent that disconnects takes its guide with it.
+    rig.call_as("m", "hello", json!({"ephemeral": true}));
+    rig.call_as(
+        "m",
+        "guide",
+        json!({"w": 1, "steps": ["Apply 'Press Apply'"]}),
+    );
+    rig.log();
+    rig.engine.disconnected("m");
+    assert!(rig.log().iter().any(|l| l == "panel hidden"));
 }

@@ -14,6 +14,7 @@ mod act;
 mod apps;
 mod assist;
 mod control;
+mod guide;
 mod notify;
 mod observe;
 
@@ -70,6 +71,7 @@ impl Reply {
 }
 
 /// What is known about the call being handled.
+#[derive(Clone)]
 struct Call {
     session: String,
     config: Config,
@@ -130,6 +132,9 @@ pub struct Engine {
     notices: crate::notify::Board,
     /// The card shown while a Windows permission prompt is open.
     uac_notice: Option<u64>,
+    /// The guide on screen, if any, and the number of the last one.
+    guide: Option<guide::Guide>,
+    next_guide: u64,
     /// How long a call waits for the person.
     answer_wait: Duration,
     separate: Option<Box<dyn SeparateDesktop>>,
@@ -170,6 +175,8 @@ impl Engine {
             zoom: (1.0, None),
             notices: Default::default(),
             uac_notice: None,
+            guide: None,
+            next_guide: 0,
             answer_wait: setup.answer_wait,
             separate: backends.separate,
             keeper: Keeper::new(backends.power, journal),
@@ -230,6 +237,7 @@ impl Engine {
             self.keeper.abandon(session, Instant::now());
             self.clear_overlays_of(session);
             self.drop_cards_of(session);
+            self.drop_guide_of(session);
             self.sessions.remove(session);
             self.policy.forget_session(session);
         }
@@ -239,6 +247,7 @@ impl Engine {
     pub fn tick(&mut self) {
         self.keeper.tick(Instant::now());
         self.collect_replies();
+        self.drive_guide();
         self.watch_prompts();
         if let Some(separate) = &mut self.separate {
             separate.tick();
@@ -324,6 +333,7 @@ impl Engine {
             method::ACT => self.act(&call, params),
             method::ASSIST => self.assist(&call, params),
             method::NOTIFY => self.notify(&call, params),
+            method::GUIDE => self.guide(&call, params),
             method::MODE => self.mode_call(&call, params),
             method::AWAKE => self.awake(&call, params),
             method::STATUS => self.status(params),

@@ -7,6 +7,7 @@ do things for them, but it can also show them, tell them, and wait for them.
 | Call | What it does | Touches apps? |
 |---|---|---|
 | `assist` | Marks, captions, zoom, colours, speech, waiting for a click | no |
+| `guide` | Walks the person through steps they do themselves | only on "Do it for me" |
 | `notify` | Windows notifications: progress, questions, "only you can do this" | no |
 | `act` | Does it for them | yes |
 
@@ -56,6 +57,45 @@ the action ends.
 CoMochi will not zoom over Windows Magnifier, and will not change colours while
 another program (Windows' own colour filters, Backdrop) has them changed.
 Captions grow with the Windows text size setting.
+
+## guide
+
+For "show me how": the agent gives the whole procedure once and CoMochi runs
+it, without calling the agent at every step.
+
+```
+mochictl walk --w 1 --title "Saving your letter" --speak \
+  "edit:Name 'Type your name in this box' done:typed" \
+  "button:Save 'Now press Save'" \
+  "w 'All saved. Press Done, next when you are ready' done:next"
+mochictl walk --id 1 --wait 20
+```
+
+Each step names a control (a name, a ref, `@x,y` or `w`), says what to do, and
+says when it is done: when the person clicks it (the default), `done:typed`,
+`done:next` (they press Done, next), `done:gone`, or `done:text:'Saved'`.
+
+For each step CoMochi draws an outline and an arrow on the control, and puts a
+panel beside it with the step in large text ("Step 2 of 3"). With `speak` it
+reads the step aloud; with `focus` it dims everything else. The panel looks
+like Windows, follows light, dark and high-contrast mode, and never takes
+focus. Its buttons:
+
+| Button | What happens |
+|---|---|
+| Show me again | The step is shown and said again |
+| Do it for me | CoMochi presses the control, under the same rules as `act` |
+| I'm lost | The agent hears about it on its next `guide` call |
+| Done, next | For steps that end when the person says so |
+
+When the person clicks somewhere else in the window, the panel says gently
+which one it is. When they leave the window and come back, the step is shown
+and said again; after 30 s without progress it is said once more. The marks
+follow the control if the window moves or scrolls. Ctrl+Alt+Space ends the
+guide, and so does the agent going away. One guide runs at a time.
+
+`guide` with `id` and `wait` (up to 20 s) returns as soon as there is news:
+the next step, "I'm lost", the end, or a stop.
 
 ## notify
 

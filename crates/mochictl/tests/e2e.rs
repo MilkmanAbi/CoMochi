@@ -330,7 +330,7 @@ fn mcp_protocol_and_refusals() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["apps", "state", "look", "act", "assist", "notify", "mode", "awake"]
+        ["apps", "state", "look", "act", "assist", "guide", "notify", "mode", "awake"]
     );
     println!(
         "tool definitions: {} chars",

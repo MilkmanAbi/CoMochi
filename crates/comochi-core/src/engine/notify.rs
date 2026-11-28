@@ -228,6 +228,7 @@ impl Engine {
         let start = Instant::now();
         loop {
             self.collect_replies();
+            self.drive_guide();
             if let Some(reply) = self.notices.get(id).and_then(|e| e.reply.clone()) {
                 return Ok(Reply::text(format!("n{id} {}", describe(&Some(reply)))));
             }

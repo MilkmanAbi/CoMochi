@@ -160,6 +160,28 @@ pub enum Command {
         #[arg(long)]
         id: Option<u64>,
     },
+    /// Walk the person through steps they do themselves:
+    /// walk --w 1 "button:Save 'Press Save'" ...; then walk --id 1 --wait 20
+    Walk {
+        steps: Vec<String>,
+        #[arg(long)]
+        w: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        /// Say each step aloud
+        #[arg(long)]
+        speak: bool,
+        /// Dim everything but the control
+        #[arg(long)]
+        focus: bool,
+        #[arg(long)]
+        id: Option<u64>,
+        /// Seconds to wait for news (up to 20)
+        #[arg(long)]
+        wait: Option<u64>,
+        #[arg(long)]
+        stop: bool,
+    },
     /// Show or set how the PC is shared: takeover, handsoff, background, separate
     Mode {
         set: Option<String>,
@@ -362,6 +384,28 @@ impl Command {
                     ("percent", percent.map(Value::from)),
                     ("options", (!options.is_empty()).then(|| json!(options))),
                     ("id", id.map(Value::from)),
+                ]),
+            ),
+            Command::Walk {
+                steps,
+                w,
+                title,
+                speak,
+                focus,
+                id,
+                wait,
+                stop,
+            } => plan(
+                method::GUIDE,
+                given(vec![
+                    ("w", w.clone().map(Value::from)),
+                    ("steps", (!steps.is_empty()).then(|| json!(steps))),
+                    ("title", title.clone().map(Value::from)),
+                    ("speak", on(*speak)),
+                    ("focus", on(*focus)),
+                    ("id", id.map(Value::from)),
+                    ("wait", wait.map(Value::from)),
+                    ("stop", on(*stop)),
                 ]),
             ),
             Command::Mode { set, close } => plan(

@@ -60,6 +60,21 @@ pub fn definitions() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false}
         },
         {
+            "name": "guide",
+            "description": "Walk the person through steps they do themselves; runs on its own. Step: \"button:Save 'Press Save'\" (target, words, then optionally done:typed|next|gone|text:'x'; default: they click it). Returns g<id>: call with id, wait (<=20 s) for news; stop ends it.",
+            "inputSchema": {"type": "object", "properties": {
+                "w": w.clone(),
+                "steps": {"type": "array", "items": {"type": "string"}},
+                "title": {"type": "string"},
+                "speak": {"type": "boolean"},
+                "focus": {"type": "boolean"},
+                "id": {"type": "integer"},
+                "wait": {"type": "integer"},
+                "stop": {"type": "boolean"}
+            }},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false}
+        },
+        {
             "name": "notify",
             "description": "Windows notification to the person. kind: info, progress (updates in place; percent), done, stuck (you need their help), attention (only they can do it; or why a permission prompt you cause is needed), ask (options; returns their choice, or waiting: retry with id). No text: recent ones and replies. Stop works like Esc.",
             "inputSchema": {"type": "object", "properties": {
@@ -113,6 +128,6 @@ mod tests {
         assert_eq!(names, method::AGENT);
         let size = tools.to_string().len();
         // About 1,100 tokens for eight tools; detail belongs in the guide.
-        assert!(size < 4400, "tool definitions grew to {size} characters");
+        assert!(size < 5100, "tool definitions grew to {size} characters");
     }
 }

@@ -754,6 +754,7 @@ impl Engine {
                 self.stopped = true;
             }
             self.collect_replies();
+            self.drive_guide();
             if self.stopped {
                 return Err(Refusal::new("stopped", super::control::STOPPED));
             }

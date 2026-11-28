@@ -65,7 +65,7 @@ impl Engine {
     }
 
     /// Draws every session's overlays.
-    fn redraw(&mut self) -> Result<(), String> {
+    pub(super) fn redraw(&mut self) -> Result<(), String> {
         let all: Vec<Overlay> = self.overlays.values().flatten().cloned().collect();
         self.presenter.draw(&all)
     }
@@ -281,6 +281,7 @@ impl Engine {
                 let limit = Duration::from_secs(*seconds);
                 while !self.presenter.clicked_inside(rect, since) {
                     self.collect_replies();
+                    self.drive_guide();
                     if self.stopped {
                         return Err(super::control::STOPPED.into());
                     }

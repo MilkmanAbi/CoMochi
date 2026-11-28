@@ -140,6 +140,14 @@ A failed call explains the rule, for example:
 - `waiting` - the user has a dialog to answer. Tell them, then retry.
 - `stale` - that element is gone; read again.
 
+## Helping a person do it themselves
+
+When someone wants to learn, or should do it themselves, use `guide` instead
+of `act`: give every step at once, each a control and what to say, then call
+`guide` with `id` and `wait 20` to hear how it goes. Say what to do in plain,
+short words ("Press Save", not "Invoke the Save command"). If they press I'm
+lost, explain with `assist` or `notify`, or start a simpler guide.
+
 ## Keeping the PC awake
 
 `awake --on --minutes 60` (add `--display` to keep the screen on) before long

@@ -14,6 +14,11 @@ not only click.
 - **Helps a person** (`assist`): arrows, highlights and spotlights with large
   captions, screen zoom, colour filters, speech, and "wait until they click it"
   for guided steps.
+- **Walks the person through it** (`guide`): each step beside its control in
+  large text, waiting for them to do it, with Show me again, Do it for me and
+  I'm lost, and a gentle word when they click the wrong thing.
+- **Acts by name** (`click "Save"`, `button:Save`) without reading the window
+  first, and reads text from pictures and remote screens with Windows' own OCR.
 - **Talks to the person** (`notify`): progress, questions with buttons, "I need
   your help", "only you can do this", as ordinary Windows notifications.
   Stop on one, or Ctrl+Alt+Space at any time, stops the agent.
@@ -82,11 +87,12 @@ w1 comochi-testapp "comochi-testapp demo" v=rzy>rzz foc=3
 | `look` | Picture of one window, optionally with element numbers drawn on it |
 | `act` | Runs steps in order, stops at the first failure, returns what changed |
 | `assist` | Shows and tells the person things without touching apps |
+| `guide` | Walks the person through steps they do themselves |
 | `notify` | Windows notifications, questions and progress for the person |
 | `mode` | Shows or sets how the PC is shared |
 | `awake` | Keeps the PC awake |
 
-The eight tool definitions are about 4 kB. Full reference: [docs/api.md](docs/api.md);
+The nine tool definitions are about 5 kB. Full reference: [docs/api.md](docs/api.md);
 helping people: [docs/assist.md](docs/assist.md).
 
 ## Modes

@@ -20,6 +20,7 @@ pub mod compact;
 pub mod config;
 pub mod engine;
 pub mod find;
+pub mod guide;
 pub mod memory;
 pub mod model;
 pub mod notify;

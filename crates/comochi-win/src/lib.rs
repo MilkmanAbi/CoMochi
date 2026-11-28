@@ -33,6 +33,7 @@ pub mod logging;
 pub mod magnify;
 pub mod ocr;
 pub mod overlay;
+pub mod panel;
 pub mod platform;
 pub mod power;
 pub mod presenter;
