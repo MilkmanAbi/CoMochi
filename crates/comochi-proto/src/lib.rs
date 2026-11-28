@@ -1,0 +1,32 @@
+//! The CoMochi API.
+//!
+//! Everything that talks to the daemon (the MCP server, the command line, the
+//! desktop app, a worker in a separate desktop) uses these types, so every way
+//! in behaves the same. This crate has no operating system code.
+//!
+//! The wire format is one JSON object per line, in both directions.
+
+pub mod message;
+pub mod method;
+pub mod mode;
+pub mod paths;
+pub mod status;
+pub mod tools;
+pub mod viewer;
+
+pub use message::{Content, Request, Response};
+pub use mode::Mode;
+pub use status::Status;
+
+/// How an agent should use CoMochi. Printed by `mochictl guide`.
+pub const GUIDE: &str = include_str!("guide.md");
+
+/// The short form of the guide, sent to MCP clients at start-up.
+pub const INSTRUCTIONS: &str =
+    "Drive desktop apps: apps -> state -> act. act returns what changed, so do not re-read \
+after it. Re-read cheaply with since=<v>; use look only when text is not enough. Choose a mode \
+from what the user wants: takeover (default), handsoff (they will not touch the PC), background \
+(they keep working), separate (your own desktop).";
+
+/// Version of the wire protocol between clients and the daemon.
+pub const PROTOCOL: u32 = 1;

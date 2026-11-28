@@ -1,0 +1,187 @@
+//! What an operating system backend provides to the engine.
+//!
+//! Keep this as small as the engine needs: every item here has to be written
+//! again for another operating system, and faked in the engine tests.
+
+use crate::model::{Node, Rect};
+use std::time::Duration;
+
+/// The backend's own identifier for a window.
+pub type WindowId = i64;
+
+#[derive(Clone, Debug, Default)]
+pub struct WindowInfo {
+    pub id: WindowId,
+    pub pid: u32,
+    /// Lower-case executable name, for example `notepad.exe`.
+    pub app: String,
+    pub title: String,
+    pub minimized: bool,
+    /// False while a dialog blocks the window.
+    pub enabled: bool,
+    /// Visible frame in physical screen pixels.
+    pub rect: Rect,
+}
+
+/// Pixels of one window.
+pub struct Shot {
+    pub width: u32,
+    pub height: u32,
+    /// 8-bit RGB, row by row.
+    pub rgb: Vec<u8>,
+    /// Screen position of the top-left pixel.
+    pub origin: (i32, i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// Which input routes an action may use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputRules {
+    /// Real mouse and keyboard input, with the window in front, is allowed.
+    pub real_input: bool,
+    /// Prefer real input for keys and pointer clicks over posted messages.
+    pub prefer_real: bool,
+}
+
+/// Why an action was not done.
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    /// A short stable word, for example `needs_foreground`.
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl Refusal {
+    pub fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Refusal {
+            code,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// On success, the route that was used (`invoke`, `postmsg`, `foreground`...).
+pub type Acted = Result<&'static str, Refusal>;
+
+/// Live handles to the elements of one read of a window. A handle is the
+/// `handle` stored on a [`Node`] of that same read.
+pub trait Elements {
+    /// The element's current name, to check it is still what the caller saw.
+    fn name(&self, handle: u32) -> Option<String>;
+    /// What a single click would do.
+    fn press(&self, handle: u32, rules: InputRules) -> Acted;
+    /// A pointer click on the element.
+    fn click(&self, handle: u32, button: Button, count: u32, rules: InputRules) -> Acted;
+    /// Replaces a value.
+    fn set_value(&self, handle: u32, value: &str) -> Acted;
+    /// Inserts text, into the focused control when `handle` is `None`.
+    fn type_text(&self, handle: Option<u32>, text: &str, rules: InputRules) -> Acted;
+    /// Scrolls the first scrollable element in `chain` (innermost first).
+    fn scroll(&self, chain: &[u32], direction: Direction, pages: u32, rules: InputRules) -> Acted;
+    /// A named secondary action.
+    fn invoke(&self, handle: u32, action: &str, rules: InputRules) -> Acted;
+}
+
+/// One read of a window.
+pub struct Reading {
+    pub root: Node,
+    pub elements: Box<dyn Elements>,
+    /// True when the tree was too large to read completely.
+    pub truncated: bool,
+}
+
+/// How long the UI gets to react to an action.
+#[derive(Clone, Copy, Debug)]
+pub struct Settle {
+    pub minimum: Duration,
+    /// Quiet period that counts as settled.
+    pub gap: Duration,
+    pub maximum: Duration,
+}
+
+/// Listens for a window's changes, from before an action until it settles.
+pub trait Watch {
+    /// Waits, calling `tick` often. Returns false if still busy at the maximum.
+    fn settle(&mut self, timing: Settle, tick: &mut dyn FnMut()) -> bool;
+}
+
+/// Keeps the person's window in front while another is acted on. Restores on
+/// drop.
+pub trait Guard {
+    fn check(&mut self);
+}
+
+/// What to show and watch while the agent controls the screen.
+#[derive(Clone, Debug, Default)]
+pub struct ControlRequest {
+    /// Swallow Escape and report it as a request to stop.
+    pub stop_key: bool,
+    /// A notice kept on screen while acting.
+    pub banner: Option<String>,
+    /// Keep the display on while acting.
+    pub keep_display_on: bool,
+    /// How long the banner, stop key and display stay after control ends, so
+    /// they hold between one call and the next.
+    pub linger: Duration,
+}
+
+/// An ongoing period of control. Ends on drop.
+pub trait Control {
+    /// The person used the mouse or keyboard since control began.
+    fn touched(&self) -> bool;
+    /// The person pressed the stop key.
+    fn stop_requested(&self) -> bool;
+}
+
+pub trait Platform {
+    fn windows(&mut self) -> Vec<WindowInfo>;
+    fn window(&mut self, id: WindowId) -> Option<WindowInfo>;
+    fn read(&mut self, id: WindowId) -> Result<Reading, String>;
+    /// Open dialogs and menus of a window. Changes when one opens or closes.
+    fn popups(&mut self, id: WindowId) -> Vec<WindowId>;
+    /// The window the person is looking at, or 0.
+    fn foreground(&mut self) -> WindowId;
+    /// Tries to bring a window to the front.
+    fn bring_forward(&mut self, id: WindowId) -> bool;
+    /// A pointer click at a screen position inside a window.
+    fn click_at(
+        &mut self,
+        id: WindowId,
+        x: i32,
+        y: i32,
+        button: Button,
+        count: u32,
+        rules: InputRules,
+    ) -> Acted;
+    /// A key or shortcut such as `ctrl+s`, sent to a window.
+    fn key(&mut self, id: WindowId, combo: &str, rules: InputRules) -> Acted;
+    fn capture(&mut self, id: WindowId) -> Result<Shot, String>;
+    /// Starts a program (already checked to be a plain program) without asking
+    /// for focus.
+    fn launch(&mut self, program: &str) -> Result<(), String>;
+    fn watch(&mut self, pid: u32) -> Box<dyn Watch>;
+    fn guard(&mut self, id: WindowId) -> Box<dyn Guard>;
+    /// A guard against windows that do not exist yet, around a program launch.
+    fn guard_new_windows(&mut self) -> Box<dyn Guard>;
+    /// Time since the person (not an agent) last used the mouse or keyboard.
+    fn idle(&mut self) -> Duration;
+    fn control(&mut self, request: &ControlRequest) -> Box<dyn Control>;
+    /// A brief on-screen notice.
+    fn notify(&mut self, text: &str);
+    fn sleep(&mut self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}

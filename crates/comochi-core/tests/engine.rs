@@ -1,0 +1,833 @@
+//! The engine against a pretend computer: the rules of every mode, approvals,
+//! keep-awake and its clean-up, without touching the real machine.
+
+use comochi_core::approval::{Answer, Prompt, Question};
+use comochi_core::awake::{Power, PowerStatus, Setting, Values};
+use comochi_core::platform::*;
+use comochi_core::separate::SeparateDesktop;
+use comochi_core::{Actions, Backends, Engine, Node, Rect, Role, Setup};
+use comochi_proto::{Request, Response};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const FORM: WindowId = 10;
+const OTHER: WindowId = 20;
+
+struct World {
+    foreground: WindowId,
+    idle: Duration,
+    /// Set by a test: press Esc / touch the mouse while the next step runs.
+    stop_during_next: bool,
+    touch_during_next: bool,
+    stop: bool,
+    touched: bool,
+    value: String,
+    status: String,
+    log: Vec<String>,
+    // Power.
+    battery: bool,
+    percent: u8,
+    modern: bool,
+    lid: Values,
+    sleep: Values,
+    held: (bool, bool),
+    running: HashSet<u32>,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        World {
+            foreground: OTHER,
+            idle: Duration::from_secs(60),
+            stop_during_next: false,
+            touch_during_next: false,
+            stop: false,
+            touched: false,
+            value: String::new(),
+            status: "waiting".into(),
+            log: Vec::new(),
+            battery: false,
+            percent: 80,
+            modern: true,
+            lid: Values { ac: 1, dc: 1 },
+            sleep: Values { ac: 1800, dc: 600 },
+            held: (false, false),
+            running: HashSet::from([777]),
+        }
+    }
+}
+
+type Shared = Rc<RefCell<World>>;
+
+struct Screen(Shared);
+
+impl Screen {
+    fn info(&self, id: WindowId) -> Option<WindowInfo> {
+        let (pid, app, title) = match id {
+            FORM => (100, "form.exe", "Form"),
+            OTHER => (200, "other.exe", "Other work"),
+            30 => (300, "cmd.exe", "secret title"),
+            _ => return None,
+        };
+        Some(WindowInfo {
+            id,
+            pid,
+            app: app.into(),
+            title: title.into(),
+            minimized: false,
+            enabled: true,
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 400,
+                h: 300,
+            },
+        })
+    }
+}
+
+fn acted(world: &Shared, what: String, rules: InputRules) -> Acted {
+    let mut w = world.borrow_mut();
+    let kind = if rules.real_input { "real" } else { "quiet" };
+    w.log.push(format!("{what} {kind}"));
+    if std::mem::take(&mut w.stop_during_next) {
+        w.stop = true;
+    }
+    if std::mem::take(&mut w.touch_during_next) {
+        w.touched = true;
+    }
+    Ok("mock")
+}
+
+/// Handles: 0 edit "Name", 1 button "Apply", 2 status text.
+struct Controls(Shared);
+
+impl Elements for Controls {
+    fn name(&self, handle: u32) -> Option<String> {
+        match handle {
+            0 => Some("Name".into()),
+            1 => Some("Apply".into()),
+            2 => Some(self.0.borrow().status.clone()),
+            _ => None,
+        }
+    }
+    fn press(&self, handle: u32, rules: InputRules) -> Acted {
+        if handle == 1 {
+            let value = self.0.borrow().value.clone();
+            self.0.borrow_mut().status = format!("applied {value}");
+        }
+        acted(&self.0, format!("press {handle}"), rules)
+    }
+    fn click(&self, handle: u32, _: Button, count: u32, rules: InputRules) -> Acted {
+        acted(&self.0, format!("click {handle} x{count}"), rules)
+    }
+    fn set_value(&self, handle: u32, value: &str) -> Acted {
+        self.0.borrow_mut().value = value.into();
+        acted(&self.0, format!("set {handle}"), InputRules::default())
+    }
+    fn type_text(&self, handle: Option<u32>, text: &str, rules: InputRules) -> Acted {
+        self.0.borrow_mut().value.push_str(text);
+        acted(&self.0, format!("type {handle:?}"), rules)
+    }
+    fn scroll(&self, chain: &[u32], _: Direction, _: u32, rules: InputRules) -> Acted {
+        acted(&self.0, format!("scroll {chain:?}"), rules)
+    }
+    fn invoke(&self, handle: u32, action: &str, rules: InputRules) -> Acted {
+        acted(&self.0, format!("invoke {handle} {action}"), rules)
+    }
+}
+
+struct Still;
+impl Watch for Still {
+    fn settle(&mut self, _: Settle, tick: &mut dyn FnMut()) -> bool {
+        tick();
+        true
+    }
+}
+
+struct Guarding(Shared);
+impl Guard for Guarding {
+    fn check(&mut self) {}
+}
+impl Drop for Guarding {
+    fn drop(&mut self) {
+        self.0.borrow_mut().log.push("guard released".into());
+    }
+}
+
+struct Controlling(Shared);
+impl Control for Controlling {
+    fn touched(&self) -> bool {
+        self.0.borrow().touched
+    }
+    fn stop_requested(&self) -> bool {
+        self.0.borrow().stop
+    }
+}
+impl Drop for Controlling {
+    fn drop(&mut self) {
+        let mut w = self.0.borrow_mut();
+        w.stop = false;
+        w.touched = false;
+    }
+}
+
+impl Platform for Screen {
+    fn windows(&mut self) -> Vec<WindowInfo> {
+        [FORM, OTHER, 30]
+            .into_iter()
+            .filter_map(|id| self.info(id))
+            .collect()
+    }
+    fn window(&mut self, id: WindowId) -> Option<WindowInfo> {
+        self.info(id)
+    }
+    fn read(&mut self, _: WindowId) -> Result<Reading, String> {
+        let w = self.0.borrow();
+        let part = |role, name: &str, handle: u32, actions| Node {
+            role,
+            name: name.into(),
+            key: handle.to_string(),
+            handle: Some(handle),
+            actions,
+            ..Default::default()
+        };
+        let mut edit = part(Role::Edit, "Name", 0, Actions::VALUE);
+        edit.value = Some(w.value.clone());
+        let mut root = Node::new(Role::Window, "Form");
+        root.children = vec![
+            edit,
+            part(Role::Button, "Apply", 1, Actions::INVOKE),
+            part(Role::Text, &w.status, 2, Actions::default()),
+        ];
+        Ok(Reading {
+            root,
+            elements: Box::new(Controls(self.0.clone())),
+            truncated: false,
+        })
+    }
+    fn popups(&mut self, _: WindowId) -> Vec<WindowId> {
+        Vec::new()
+    }
+    fn foreground(&mut self) -> WindowId {
+        self.0.borrow().foreground
+    }
+    fn bring_forward(&mut self, id: WindowId) -> bool {
+        let mut w = self.0.borrow_mut();
+        w.foreground = id;
+        w.log.push(format!("forward {id}"));
+        true
+    }
+    fn click_at(
+        &mut self,
+        _: WindowId,
+        x: i32,
+        y: i32,
+        _: Button,
+        _: u32,
+        rules: InputRules,
+    ) -> Acted {
+        acted(&self.0, format!("pixel {x},{y}"), rules)
+    }
+    fn key(&mut self, _: WindowId, combo: &str, rules: InputRules) -> Acted {
+        acted(&self.0, format!("key {combo}"), rules)
+    }
+    fn capture(&mut self, _: WindowId) -> Result<Shot, String> {
+        Ok(Shot {
+            width: 400,
+            height: 300,
+            rgb: vec![128; 400 * 300 * 3],
+            origin: (0, 0),
+        })
+    }
+    fn launch(&mut self, program: &str) -> Result<(), String> {
+        self.0.borrow_mut().log.push(format!("launch {program}"));
+        Err("nothing to launch here".into())
+    }
+    fn watch(&mut self, _: u32) -> Box<dyn Watch> {
+        Box::new(Still)
+    }
+    fn guard(&mut self, id: WindowId) -> Box<dyn Guard> {
+        self.0.borrow_mut().log.push(format!("guard {id}"));
+        Box::new(Guarding(self.0.clone()))
+    }
+    fn guard_new_windows(&mut self) -> Box<dyn Guard> {
+        Box::new(Guarding(self.0.clone()))
+    }
+    fn idle(&mut self) -> Duration {
+        self.0.borrow().idle
+    }
+    fn control(&mut self, request: &ControlRequest) -> Box<dyn Control> {
+        self.0.borrow_mut().log.push(format!(
+            "control stop={} banner={}",
+            request.stop_key,
+            request.banner.is_some()
+        ));
+        Box::new(Controlling(self.0.clone()))
+    }
+    fn notify(&mut self, text: &str) {
+        self.0.borrow_mut().log.push(format!("notify {text}"));
+    }
+    fn sleep(&mut self, _: Duration) {}
+}
+
+struct Mains(Shared);
+
+impl Power for Mains {
+    fn status(&mut self) -> PowerStatus {
+        let w = self.0.borrow();
+        PowerStatus {
+            has_battery: true,
+            on_battery: w.battery,
+            percent: Some(w.percent),
+            modern_standby: w.modern,
+            has_lid: true,
+        }
+    }
+    fn hold(&mut self, system: bool, display: bool) -> Result<(), String> {
+        self.0.borrow_mut().held = (system, display);
+        Ok(())
+    }
+    fn plan(&mut self) -> Result<String, String> {
+        Ok("plan".into())
+    }
+    fn read(&mut self, _: &str, setting: Setting) -> Result<Values, String> {
+        let w = self.0.borrow();
+        Ok(match setting {
+            Setting::LidAction => w.lid,
+            Setting::SleepTimeout => w.sleep,
+        })
+    }
+    fn write(&mut self, _: &str, setting: Setting, values: Values) -> Result<(), String> {
+        let mut w = self.0.borrow_mut();
+        match setting {
+            Setting::LidAction => w.lid = values,
+            Setting::SleepTimeout => w.sleep = values,
+        }
+        Ok(())
+    }
+    fn process_running(&mut self, pid: u32) -> bool {
+        self.0.borrow().running.contains(&pid)
+    }
+    fn wake_display(&mut self) {}
+}
+
+#[derive(Default)]
+struct Person {
+    /// Answers given in order; refuses once they run out.
+    answers: Mutex<Vec<Answer>>,
+    asked: Mutex<Vec<Question>>,
+}
+
+impl Person {
+    fn will(&self, answers: &[Answer]) {
+        *self.answers.lock().unwrap() = answers.iter().rev().copied().collect();
+    }
+    fn asked(&self) -> Vec<Question> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+}
+
+fn build(
+    home: &Path,
+    world: &Shared,
+    person: &Arc<Person>,
+    separate: Option<Box<dyn SeparateDesktop>>,
+) -> Engine {
+    let dialog = person.clone();
+    let prompt: Prompt = Arc::new(move |question: &Question| {
+        dialog.asked.lock().unwrap().push(question.clone());
+        dialog.answers.lock().unwrap().pop().unwrap_or(Answer::Deny)
+    });
+    Engine::new(
+        Backends {
+            platform: Box::new(Screen(world.clone())),
+            power: Box::new(Mains(world.clone())),
+            separate,
+            prompt,
+        },
+        Setup {
+            home: home.to_path_buf(),
+            worker: false,
+            answer_wait: Duration::from_secs(5),
+        },
+    )
+}
+
+struct Rig {
+    engine: Engine,
+    world: Shared,
+    person: Arc<Person>,
+    home: PathBuf,
+    next: u64,
+}
+
+impl Rig {
+    fn new(name: &str, config: Value) -> Rig {
+        let home = std::env::temp_dir().join(format!("comochi-e-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("config.json"), config.to_string()).unwrap();
+        Rig::open(home, Shared::default(), None)
+    }
+
+    fn open(home: PathBuf, world: Shared, separate: Option<Box<dyn SeparateDesktop>>) -> Rig {
+        let person = Arc::new(Person::default());
+        let engine = build(&home, &world, &person, separate);
+        Rig {
+            engine,
+            world,
+            person,
+            home,
+            next: 0,
+        }
+    }
+
+    fn call_as(&mut self, session: &str, method: &str, params: Value) -> Response {
+        self.next += 1;
+        let response = self.engine.handle(&Request {
+            id: self.next,
+            session: session.into(),
+            method: method.into(),
+            params,
+        });
+        assert_eq!(response.id, self.next);
+        response
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Response {
+        self.call_as("a", method, params)
+    }
+
+    #[track_caller]
+    fn ok(&mut self, method: &str, params: Value) -> String {
+        let r = self.call(method, params);
+        assert!(r.ok, "{}", r.joined_text());
+        r.joined_text()
+    }
+
+    #[track_caller]
+    fn fails(&mut self, method: &str, params: Value, with: &str) -> String {
+        let r = self.call(method, params);
+        let text = r.joined_text();
+        assert!(!r.ok && text.contains(with), "wanted `{with}` in: {text}");
+        text
+    }
+
+    fn log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.world.borrow_mut().log)
+    }
+
+    /// `apps` then `state` of the form, which is w1.
+    fn read_form(&mut self) -> String {
+        self.ok("apps", json!({}));
+        self.ok("state", json!({"w": 1}))
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+fn allow() -> Value {
+    json!({"approval": "allow"})
+}
+
+#[test]
+fn separate_calls_keep_refs_and_versions_per_session() {
+    let mut rig = Rig::new("refs", allow());
+    let apps = rig.ok("apps", json!({}));
+    assert!(apps.contains("w1 form \"Form\""), "{apps}");
+    assert!(
+        apps.contains("off-limits") || apps.contains("(blocked)"),
+        "{apps}"
+    );
+    assert!(!apps.contains("secret title"), "{apps}");
+    let state = rig.ok("state", json!({"w": "w1"}));
+    assert!(state.contains("button \"Apply\""), "{state}");
+    let version = state
+        .split("v=")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+
+    // One call per step, as a command-line agent would make them.
+    let acted = rig.ok("act", json!({"w": 1, "steps": ["set 1 'mochi'"]}));
+    assert!(acted.starts_with("ok 1/1 mock"), "{acted}");
+    assert!(acted.contains("\"mochi\""), "{acted}");
+    let acted = rig.ok("act", json!({"w": 1, "steps": [["click", 2]]}));
+    assert!(acted.contains("applied mochi"), "{acted}");
+    let delta = rig.ok("state", json!({"w": 1, "since": version}));
+    assert!(delta.contains("applied mochi"), "{delta}");
+
+    // Another agent starts from nothing and cannot use refs it never saw.
+    let other = rig.call_as("b", "act", json!({"w": 1, "steps": ["click 2"]}));
+    assert!(!other.ok && other.joined_text().contains("call state first"));
+}
+
+#[test]
+fn takeover_shows_the_target_and_uses_real_input() {
+    let mut rig = Rig::new("takeover", allow());
+    rig.read_form();
+    rig.log();
+    rig.ok("act", json!({"w": 1, "steps": ["click 2"], "obs": "none"}));
+    let log = rig.log();
+    assert_eq!(
+        log,
+        [
+            "control stop=true banner=false",
+            "forward 10",
+            "press 1 real"
+        ],
+        "{log:?}"
+    );
+}
+
+#[test]
+fn background_never_takes_focus_and_leaves_the_users_window_alone() {
+    let mut rig = Rig::new(
+        "background",
+        json!({"approval": "allow", "mode": "background"}),
+    );
+    rig.read_form();
+    rig.log();
+    rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["click 2", "key enter"], "obs": "none"}),
+    );
+    let log = rig.log();
+    assert!(log.contains(&"guard 10".to_string()), "{log:?}");
+    assert!(log.contains(&"press 1 quiet".to_string()), "{log:?}");
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("forward") || l.starts_with("control")),
+        "{log:?}"
+    );
+    // The person clicks into the window the agent wants.
+    rig.world.borrow_mut().foreground = FORM;
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "in_use");
+    assert!(rig.log().is_empty());
+}
+
+#[test]
+fn the_stop_key_holds_until_the_person_lets_the_agent_continue() {
+    let mut rig = Rig::new("stop", allow());
+    rig.read_form();
+    rig.world.borrow_mut().stop_during_next = true;
+    let text = rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["click 2", "click 2"]}),
+        "pressed Esc",
+    );
+    assert!(text.starts_with("fail 2/2"), "{text}");
+    rig.log();
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "stopped");
+    rig.fails("apps", json!({"open": "notepad"}), "stopped");
+    assert!(rig.log().is_empty(), "nothing may happen while stopped");
+    // Looking is still fine.
+    rig.ok("state", json!({"w": 1}));
+
+    rig.person.will(&[Answer::Deny]);
+    rig.fails("mode", json!({"set": "takeover"}), "stay stopped");
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "stopped");
+    rig.person.will(&[Answer::Session]);
+    rig.ok("mode", json!({"set": "takeover"}));
+    assert_eq!(rig.person.asked(), [Question::Resume, Question::Resume]);
+    rig.ok("act", json!({"w": 1, "steps": ["click 2"]}));
+}
+
+#[test]
+fn handsoff_pauses_when_the_person_touches_the_machine() {
+    let mut rig = Rig::new("handsoff", allow());
+    rig.read_form();
+    let mode = rig.ok("mode", json!({"set": "hands-off"}));
+    assert!(mode.contains("handsoff"), "{mode}");
+    assert!(rig.log().iter().any(|l| l.starts_with("notify")));
+
+    rig.world.borrow_mut().idle = Duration::from_millis(300);
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "paused");
+    rig.world.borrow_mut().idle = Duration::from_secs(5);
+    rig.world.borrow_mut().touch_during_next = true;
+    let text = rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["click 2", "click 2"]}),
+        "paused",
+    );
+    assert!(text.starts_with("fail 2/2"), "{text}");
+    assert!(rig
+        .log()
+        .contains(&"control stop=true banner=true".to_string()));
+    // It resumes by itself once they stop.
+    rig.ok("act", json!({"w": 1, "steps": ["click 2"]}));
+}
+
+#[test]
+fn a_locked_mode_cannot_be_changed_by_an_agent() {
+    let mut rig = Rig::new(
+        "locked",
+        json!({"approval": "allow", "mode": "background", "lock_mode": true}),
+    );
+    rig.fails("mode", json!({"set": "takeover"}), "locked");
+    let mode = rig.ok("mode", json!({}));
+    assert!(
+        mode.contains("background") && mode.contains("locked"),
+        "{mode}"
+    );
+}
+
+#[test]
+fn approval_is_asked_of_the_person_and_a_session_can_only_narrow() {
+    let mut rig = Rig::new("approval", json!({}));
+    rig.ok("apps", json!({}));
+    rig.person.will(&[Answer::Deny]);
+    rig.fails("state", json!({"w": 1}), "does not allow form.exe");
+    assert_eq!(
+        rig.person.asked(),
+        [Question::App {
+            app: "form.exe".into(),
+            view_only: false
+        }]
+    );
+    rig.person.will(&[Answer::Session]);
+    let r = rig.call_as("b", "state", json!({"w": 1}));
+    assert!(r.ok, "{}", r.joined_text());
+
+    rig.call_as("c", "hello", json!({"only": ["other"]}));
+    rig.call_as("c", "hello", json!({"only": ["other", "form"]}));
+    let apps = rig.call_as("c", "apps", json!({})).joined_text();
+    assert!(!apps.contains("form"), "{apps}");
+    assert!(!rig.call_as("c", "state", json!({"w": 1})).ok);
+}
+
+#[test]
+fn the_callers_own_processes_are_off_limits() {
+    let mut rig = Rig::new("host", allow());
+    rig.engine.introduce("a", vec![100]);
+    let apps = rig.ok("apps", json!({}));
+    assert!(
+        apps.contains("w1 form (blocked)") || !apps.contains("Form"),
+        "{apps}"
+    );
+}
+
+#[test]
+fn broken_settings_stop_actions_but_never_release() {
+    let mut rig = Rig::new("broken", allow());
+    rig.read_form();
+    rig.ok("awake", json!({"on": true, "display": true}));
+    std::fs::write(rig.home.join("config.json"), "{oops").unwrap();
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "config:");
+    rig.fails("awake", json!({"on": true}), "config:");
+    let status = rig.ok("status", json!({}));
+    assert!(status.contains("config problem"), "{status}");
+    rig.ok("awake", json!({"on": false}));
+    assert_eq!(rig.world.borrow().held, (false, false));
+}
+
+#[test]
+fn lid_needs_permission_and_denial_changes_nothing() {
+    let mut rig = Rig::new("lid-deny", json!({}));
+    rig.person.will(&[Answer::Deny]);
+    rig.fails("awake", json!({"lid": true}), "needs the user's permission");
+    let w = rig.world.borrow();
+    assert_eq!(w.lid, Values { ac: 1, dc: 1 });
+    assert_eq!(w.held, (false, false));
+    assert!(!rig.home.join("power-journal.json").exists());
+}
+
+#[test]
+fn a_plain_hold_degrades_gracefully_when_settings_are_refused() {
+    let mut rig = Rig::new("plain", json!({}));
+    rig.person.will(&[Answer::Deny]);
+    let text = rig.ok("awake", json!({"on": true}));
+    assert!(text.contains("did not allow"), "{text}");
+    assert!(text.contains("may still sleep"), "{text}");
+    assert_eq!(rig.world.borrow().held, (true, false));
+    assert_eq!(rig.world.borrow().sleep, Values { ac: 1800, dc: 600 });
+    // With the screen kept on nothing needs changing, so nothing is asked.
+    rig.person.asked();
+    rig.ok("awake", json!({"display": true}));
+    assert!(rig.person.asked().is_empty());
+}
+
+#[test]
+fn power_settings_are_put_back_unless_the_person_changed_them() {
+    let mut rig = Rig::new("restore", json!({"power_settings": "allow"}));
+    rig.ok("awake", json!({"lid": true, "minutes": 30}));
+    {
+        let w = rig.world.borrow();
+        assert_eq!(w.lid, Values { ac: 0, dc: 0 });
+        assert_eq!(w.sleep, Values { ac: 1800, dc: 0 });
+    }
+    assert!(rig.home.join("power-journal.json").exists());
+    // The person picks their own battery lid action meanwhile.
+    rig.world.borrow_mut().lid.dc = 2;
+    rig.ok("awake", json!({"on": false}));
+    let w = rig.world.borrow();
+    assert_eq!(w.lid, Values { ac: 1, dc: 2 });
+    assert_eq!(w.sleep, Values { ac: 1800, dc: 600 });
+    assert_eq!(w.held, (false, false));
+    assert!(!rig.home.join("power-journal.json").exists());
+}
+
+#[test]
+fn a_crash_is_repaired_at_the_next_start() {
+    let mut rig = Rig::new("crash", json!({"power_settings": "allow"}));
+    rig.ok("awake", json!({"lid": true}));
+    // Forget the engine without letting it clean up, as a killed process would.
+    let spare = build(
+        &rig.home.join("spare"),
+        &Shared::default(),
+        &rig.person,
+        None,
+    );
+    std::mem::forget(std::mem::replace(&mut rig.engine, spare));
+    assert_eq!(rig.world.borrow().lid, Values { ac: 0, dc: 0 });
+    let _again = build(&rig.home, &rig.world, &rig.person, None);
+    assert_eq!(rig.world.borrow().lid, Values { ac: 1, dc: 1 });
+    assert_eq!(rig.world.borrow().sleep, Values { ac: 1800, dc: 600 });
+}
+
+#[test]
+fn holds_end_with_their_process_battery_floor_or_session() {
+    let mut rig = Rig::new("ends", json!({"power_settings": "allow"}));
+    rig.fails("awake", json!({"pid": 5}), "no process 5");
+    rig.ok("awake", json!({"pid": 777}));
+    assert!(rig.engine.busy());
+    rig.world.borrow_mut().running.clear();
+    rig.engine.tick();
+    assert!(!rig.engine.busy());
+    assert_eq!(rig.world.borrow().held, (false, false));
+
+    rig.ok("awake", json!({"floor": 20}));
+    rig.world.borrow_mut().battery = true;
+    rig.world.borrow_mut().percent = 15;
+    rig.engine.tick();
+    assert_eq!(rig.world.borrow().held, (false, false));
+    assert_eq!(rig.world.borrow().sleep.dc, 600, "restored while paused");
+    rig.world.borrow_mut().battery = false;
+    rig.engine.tick();
+    assert_eq!(rig.world.borrow().held, (true, false));
+    rig.ok("awake", json!({"on": false}));
+
+    // A client that disconnects takes its open-ended hold with it, but not one
+    // that was given an end.
+    rig.call_as("m", "hello", json!({"ephemeral": true}));
+    rig.call_as("m", "awake", json!({"on": true}));
+    rig.engine.disconnected("m");
+    assert!(!rig.engine.busy());
+    rig.call_as("n", "hello", json!({"ephemeral": true}));
+    rig.call_as("n", "awake", json!({"minutes": 5}));
+    rig.engine.disconnected("n");
+    assert!(rig.engine.busy());
+    rig.ok("awake", json!({"on": false, "all": true}));
+    assert!(!rig.engine.busy());
+}
+
+#[derive(Default)]
+struct Elsewhere {
+    open: bool,
+    calls: Rc<RefCell<Vec<String>>>,
+}
+
+impl SeparateDesktop for Elsewhere {
+    fn open(&mut self) -> Result<String, String> {
+        self.open = true;
+        Ok("separate desktop starting".into())
+    }
+    fn close(&mut self) -> Result<String, String> {
+        self.open = false;
+        Ok("separate desktop closed".into())
+    }
+    fn show(&mut self, _: bool) -> Result<String, String> {
+        Ok(String::new())
+    }
+    fn enable(&mut self, _: bool) -> Result<String, String> {
+        Ok(String::new())
+    }
+    fn status(&mut self) -> String {
+        if self.open { "ready" } else { "not open" }.into()
+    }
+    fn is_open(&mut self) -> bool {
+        self.open
+    }
+    fn call(&mut self, request: &Request, hello: &Value) -> Response {
+        self.calls
+            .borrow_mut()
+            .push(format!("{} {} {hello}", request.session, request.method));
+        Response::ok(999, "from over there")
+    }
+}
+
+#[test]
+fn separate_mode_forwards_app_calls_and_keeps_power_here() {
+    let home = std::env::temp_dir().join(format!("comochi-e-forward-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.json"), r#"{"approval":"allow"}"#).unwrap();
+    let elsewhere = Elsewhere::default();
+    let calls = elsewhere.calls.clone();
+    let mut rig = Rig::open(home, Shared::default(), Some(Box::new(elsewhere)));
+
+    rig.call("hello", json!({"only": ["notepad"]}));
+    let mode = rig.ok("mode", json!({"set": "separate"}));
+    assert!(mode.contains("separate desktop starting"), "{mode}");
+    assert_eq!(rig.ok("apps", json!({})), "from over there");
+    assert_eq!(
+        rig.ok("act", json!({"w": 1, "steps": ["key a"]})),
+        "from over there"
+    );
+    rig.ok("awake", json!({"display": true}));
+    assert_eq!(rig.world.borrow().held, (true, true));
+    assert_eq!(
+        *calls.borrow(),
+        [
+            r#"a apps {"only":["notepad.exe"]}"#,
+            r#"a act {"only":["notepad.exe"]}"#
+        ]
+    );
+    assert!(rig.log().iter().all(|l| !l.starts_with("press")));
+
+    let closed = rig.ok("mode", json!({"close": true}));
+    assert!(closed.contains("takeover"), "{closed}");
+    rig.ok("apps", json!({}));
+    assert_eq!(calls.borrow().len(), 2);
+}
+
+#[test]
+fn a_lock_added_while_running_takes_effect() {
+    let mut rig = Rig::new("late-lock", allow());
+    rig.ok("mode", json!({"set": "handsoff"}));
+    std::fs::write(
+        rig.home.join("config.json"),
+        r#"{"approval":"allow","mode":"background","lock_mode":true}"#,
+    )
+    .unwrap();
+    rig.read_form();
+    rig.log();
+    rig.ok("act", json!({"w": 1, "steps": ["click 2"], "obs": "none"}));
+    assert!(rig.log().contains(&"press 1 quiet".to_string()));
+    rig.fails("mode", json!({"set": "takeover"}), "locked");
+}
+
+#[test]
+fn an_engine_starts_on_broken_settings_and_follows_them_once_fixed() {
+    let mut rig = Rig::new("broken-start", allow());
+    let file = rig.home.join("config.json");
+    std::fs::write(&file, "{").unwrap();
+    rig.engine = build(&rig.home, &rig.world, &rig.person, None);
+    rig.fails("apps", json!({}), "config:");
+    rig.ok("status", json!({}));
+    std::fs::write(&file, r#"{"mode":"background"}"#).unwrap();
+    let mode = rig.ok("mode", json!({}));
+    assert!(mode.starts_with("mode background"), "{mode}");
+}

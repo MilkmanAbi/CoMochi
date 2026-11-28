@@ -1,0 +1,214 @@
+//! Connections come in on their own threads; one thread, which owns the engine
+//! and everything COM, carries their calls out in order.
+//!
+//! The same loop serves the main daemon and the worker inside a separate
+//! desktop; [`Role`] says which.
+
+use crate::desktop::Desktop;
+use comochi_core::approval::{Prompt, ANSWER_WAIT};
+use comochi_core::separate::SeparateDesktop;
+use comochi_core::{Backends, Engine, Setup};
+use comochi_ipc::{Connection, Listener};
+use comochi_proto::{method, paths, Request, Response};
+use comochi_win::{dialog, process, WindowsPlatform, WindowsPower};
+use std::collections::HashSet;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const TICK: Duration = Duration::from_secs(1);
+/// With no client and nothing held, the daemon leaves after this long.
+const IDLE_EXIT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    Main,
+    /// Inside the separate desktop, serving the main daemon only.
+    Worker,
+}
+
+enum Job {
+    Call {
+        request: Request,
+        /// The caller's process and those above it.
+        host: Vec<u32>,
+        reply: Sender<Response>,
+    },
+    /// A connection closed; these are the sessions it spoke for.
+    Closed { sessions: Vec<String> },
+}
+
+/// The processes that are the caller. The desktop shell starts nearly
+/// everything, so it does not count.
+fn host_of(pid: u32) -> Vec<u32> {
+    process::ancestry(pid)
+        .into_iter()
+        .filter(|&p| process::exe_name(p).as_deref() != Some("explorer.exe"))
+        .collect()
+}
+
+fn converse(mut connection: Connection, jobs: &Sender<Job>) {
+    let host = host_of(connection.client_pid());
+    let mut sessions = HashSet::new();
+    loop {
+        let request = match connection.receive() {
+            Ok(Some(request)) => request,
+            Ok(None) => break,
+            Err(e) => {
+                eprintln!("mochid: bad message: {e}");
+                break;
+            }
+        };
+        sessions.insert(request.session.clone());
+        let id = request.id;
+        let (reply, answer) = mpsc::channel();
+        let job = Job::Call {
+            request,
+            host: host.clone(),
+            reply,
+        };
+        if jobs.send(job).is_err() {
+            break;
+        }
+        let response = answer
+            .recv()
+            .unwrap_or_else(|_| Response::error(id, "the daemon is stopping"));
+        if connection.send(&response).is_err() {
+            break;
+        }
+    }
+    let _ = jobs.send(Job::Closed {
+        sessions: sessions.into_iter().collect(),
+    });
+}
+
+fn listen(mut listener: Listener, jobs: Sender<Job>, open: Arc<AtomicUsize>) {
+    loop {
+        match listener.accept() {
+            Ok(connection) => {
+                let (jobs, open) = (jobs.clone(), Arc::clone(&open));
+                open.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    converse(connection, &jobs);
+                    open.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+            Err(e) => {
+                eprintln!("mochid: accepting a client: {e}");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+}
+
+/// Starts the process that restores power settings if this one dies.
+fn watch_power(home: &Path, watching: &mut bool) {
+    if *watching || !home.join(paths::POWER_JOURNAL_FILE).exists() {
+        return;
+    }
+    let pid = std::process::id().to_string();
+    let started = std::env::current_exe()
+        .and_then(|me| comochi_ipc::start_detached(&me, &["--restore-after", &pid]));
+    match started {
+        Ok(_) => *watching = true,
+        Err(e) => eprintln!("mochid: no power watcher: {e}"),
+    }
+}
+
+pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
+    let main_pipe = comochi_ipc::pipe_name(&home).map_err(|e| e.to_string())?;
+    let pipe = match role {
+        Role::Main => main_pipe.clone(),
+        Role::Worker => comochi_ipc::worker_pipe(&main_pipe),
+    };
+    // Listening first also makes sure there is only one daemon.
+    let listener =
+        Listener::bind(&pipe).map_err(|e| format!("already running, or the pipe is taken: {e}"))?;
+    comochi_win::init().map_err(|e| e.message())?;
+    let prompt: Prompt = Arc::new(dialog::ask);
+    let separate: Option<Box<dyn SeparateDesktop>> = match role {
+        Role::Main => Some(Box::new(Desktop::new(home.clone(), main_pipe))),
+        Role::Worker => None,
+    };
+    let mut engine = Engine::new(
+        Backends {
+            platform: Box::new(WindowsPlatform::new().map_err(|e| e.message())?),
+            power: Box::new(WindowsPower::new()),
+            separate,
+            prompt,
+        },
+        Setup {
+            home: home.clone(),
+            worker: role == Role::Worker,
+            answer_wait: ANSWER_WAIT,
+        },
+    );
+
+    let (send, jobs): (Sender<Job>, Receiver<Job>) = mpsc::channel();
+    let open = Arc::new(AtomicUsize::new(0));
+    {
+        let open = Arc::clone(&open);
+        std::thread::spawn(move || listen(listener, send, open));
+    }
+
+    let mut last_use = Instant::now();
+    let mut last_tick = Instant::now();
+    // A worker never touches the machine's power settings.
+    let mut watching = role == Role::Worker;
+    loop {
+        match jobs.recv_timeout(TICK) {
+            Ok(Job::Call {
+                request,
+                host,
+                reply,
+            }) => {
+                last_use = Instant::now();
+                if request.method == method::SHUTDOWN {
+                    engine.shutdown();
+                    let _ = reply.send(Response::ok(request.id, "stopped"));
+                    // Give the answer time to leave before the process does.
+                    std::thread::sleep(Duration::from_millis(150));
+                    return Ok(());
+                }
+                let response = catch_unwind(AssertUnwindSafe(|| {
+                    // The worker's only client is the main daemon, which is in
+                    // another desktop: nothing of the agent's is here.
+                    if role == Role::Main {
+                        engine.introduce(&request.session, host);
+                    }
+                    engine.handle(&request)
+                }))
+                .unwrap_or_else(|_| {
+                    Response::error(request.id, "internal error; see the daemon log")
+                });
+                let _ = reply.send(response);
+                watch_power(&home, &mut watching);
+            }
+            Ok(Job::Closed { sessions }) => {
+                for session in sessions {
+                    engine.disconnected(&session);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if last_tick.elapsed() >= TICK {
+            engine.tick();
+            last_tick = Instant::now();
+            watch_power(&home, &mut watching);
+        }
+        // The worker lives as long as the daemon that started it.
+        if role == Role::Main
+            && open.load(Ordering::SeqCst) == 0
+            && last_use.elapsed() >= IDLE_EXIT
+            && !engine.busy()
+        {
+            break;
+        }
+    }
+    engine.shutdown();
+    Ok(())
+}

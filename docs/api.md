@@ -1,0 +1,159 @@
+# API
+
+Every way into CoMochi makes the same calls to the daemon, and shows the same
+reply text.
+
+| Call | MCP tool | Command |
+|---|---|---|
+| `apps` | `apps` | `mochictl apps`, `mochictl open` |
+| `state` | `state` | `mochictl state` |
+| `look` | `look` | `mochictl look` |
+| `act` | `act` | `mochictl act`, `click`, `type`, `set`, `key`, `scroll` |
+| `mode` | `mode` | `mochictl mode` |
+| `awake` | `awake` | `mochictl awake` |
+
+A reply is `ok` or not, with text and sometimes a picture.
+
+## apps
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Only windows whose title or program contains this |
+| `open` | Start a program: a name (`notepad`) or a local `.exe` path. No arguments |
+
+Window numbers (`w1`, `w2`, ...) stay the same while the daemon runs.
+
+## state
+
+| Parameter | Meaning |
+|---|---|
+| `w` | Window number (`3` or `"w3"`) |
+| `since` | A version from an earlier reply: send only what changed |
+| `q` | Only elements whose name, value or role contains this, including off-screen ones |
+| `at` | Only this element and what is inside it |
+| `budget` | Rough token limit, 100 to 8000 (default 1200) |
+
+Lines are `ref role "name" ="value" flags`, indented by nesting. In a delta, `+`
+is new, `~` changed, `-` removed, `hidden` is behind a dialog and `back` is
+visible again. If `since` names a version that is no longer held, the full state
+is sent and says so.
+
+## look
+
+| Parameter | Meaning |
+|---|---|
+| `w` | Window |
+| `at` | Crop to an element |
+| `size` | `s` (768 px, default), `m` (1280), `l` (1568) |
+| `marks` | Draw element numbers |
+
+MCP gets a JPEG. The command line saves it and prints the path (`--out` to
+choose it); only the latest 20 are kept.
+
+## act
+
+| Parameter | Meaning |
+|---|---|
+| `w` | Window |
+| `steps` | Up to 40 steps, each a string or an array |
+| `obs` | What to return afterwards: `delta` (default), `state`, `none` |
+
+| String | Array |
+|---|---|
+| `click 3` | `["click", 3]` |
+| `click 3 right` | `["click", 3, "right"]`, then an optional count |
+| `click @120,80` | `["click", [120, 80]]` (pixels of the last picture) |
+| `type 4 'text'` | `["type", 4, "text"]` |
+| `type 'text'` | `["type", null, "text"]` |
+| `set 4 'value'` | `["set", 4, "value"]` |
+| `key ctrl+s` | `["key", "ctrl+s"]` |
+| `scroll 7 down 2` | `["scroll", 7, "down", 2]` |
+| `invoke 5 expand` | `["invoke", 5, "expand"]` |
+| `wait idle 5` | `["wait", "idle", 5]` |
+| `wait text 'Saved' 10` | `["wait", "text", "Saved", 10]` |
+| `wait gone 12` | `["wait", "gone", 12]` |
+
+In a string step, text is taken as written, backslashes included; one pair of
+outer quotes is removed and there are no escapes. For line breaks or tabs use the
+array form (`mochictl act 1 --steps '[["type",4,"a\nb"]]'`, or `--steps @file`).
+
+All steps are checked before any runs. The batch stops at the first failure and
+says which step and why. A batch is cut off after 25 seconds.
+
+## mode
+
+| Parameter | Meaning |
+|---|---|
+| `set` | `takeover`, `handsoff`, `background` or `separate` |
+| `close` | End the separate desktop |
+
+## awake
+
+| Parameter | Meaning |
+|---|---|
+| `on` | `false` releases your hold. With no parameters at all, shows status |
+| `minutes` | End after this long |
+| `display` | Keep the screen on too |
+| `lid` | Keep running with the lid closed (asks the user) |
+| `floor` | Pause below this battery percentage (default 10, `0` never) |
+| `pid` | End when this process exits |
+| `all` | With `on: false`: release every session's hold |
+
+Each session has one hold; a new request replaces it. A hold from an MCP client
+that has neither `minutes` nor `pid` ends when that client disconnects.
+
+## Refusals
+
+The text starts with, or contains, one of these words.
+
+| Word | Meaning |
+|---|---|
+| `denied` | Policy or the user does not allow it |
+| `waiting` | A dialog or sign-in is waiting for the user; try again |
+| `stale`, `ref` | That element is gone or now shows something else |
+| `behind_modal` | A dialog or menu is in the way |
+| `needs_foreground` | Background mode cannot do this |
+| `in_use` | Background mode: the user is in that window |
+| `paused` | Hands-off: the user is using the machine |
+| `stopped` | The user pressed Esc |
+| `covered`, `foreground_denied` | Real input could not safely reach the window |
+| `locked` | The screen is locked, so real input cannot reach anything |
+| `password` | Password fields are the user's |
+| `disabled`, `readonly`, `unsupported` | The element cannot do that |
+| `timeout`, `gone` | Ran out of time, or the window disappeared |
+| `no_picture`, `outside`, `no_area` | A pixel click without a picture or outside the window; nothing to click |
+| `bad_key`, `bad_value`, `bad_action` | The step names something that does not exist |
+| `blocked`, `failed`, `interrupted` | Windows or the app did not accept it |
+| `closed` | The separate desktop is not open |
+
+## Command line
+
+Global options: `--session NAME` (or `COMOCHI_SESSION`; default `cli`) keeps refs
+and versions between commands; `--only a,b` narrows the session to those apps;
+`--json` prints the raw reply.
+
+Exit codes: `0` done, `1` the call failed, `2` wrong usage, `3` the daemon could
+not be reached.
+
+Other commands: `status`, `desktop status|enable|disable|open|show|hide|close`,
+`daemon start|stop|status`, `guide`, `connect`.
+
+## MCP
+
+`mochictl mcp` speaks MCP over standard input and output, both the stateless
+2026-07-28 revision and the older `initialize` handshake. Only the six calls
+above are tools. Each client process is its own session; `--only` narrows it.
+
+## Wire protocol
+
+Between programs and the daemon: one JSON object per line on the named pipe, a
+request followed by its response.
+
+```json
+{"id": 1, "session": "cli", "method": "state", "params": {"w": 1}}
+{"id": 1, "ok": true, "content": [{"type": "text", "text": "w1 ..."}]}
+```
+
+Besides the six calls there are `hello` (`only`, `ephemeral`), `status`
+(`json`), `desktop` (`command`), `ping` and `shutdown`. The types are in
+`crates/comochi-proto`.

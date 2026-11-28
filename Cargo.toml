@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+publish = false
+repository = "https://github.com/MilkmanAbi/CoMochi"
+
+[workspace.dependencies]
+base64 = "0.23"
+clap = { version = "4", features = ["derive", "env"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = "0.62"
+
+comochi-core = { path = "crates/comochi-core" }
+comochi-ipc = { path = "crates/comochi-ipc" }
+comochi-mcp = { path = "crates/comochi-mcp" }
+comochi-proto = { path = "crates/comochi-proto" }
+comochi-win = { path = "crates/comochi-win" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

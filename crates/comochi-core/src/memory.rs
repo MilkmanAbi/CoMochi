@@ -1,0 +1,483 @@
+//! What the caller has already been told about each window, so later reads can
+//! send only what changed.
+//!
+//! Every observation gets a version id. A delta is produced only against a
+//! version that is still held; otherwise the full state is sent and says why.
+
+use crate::compact::{compact, Options};
+use crate::model::Node;
+use crate::refs::RefTable;
+use crate::render::{self, Line};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
+
+pub const DEFAULT_BUDGET: usize = 1200;
+const HISTORY: usize = 8;
+
+#[derive(Clone, Debug)]
+pub struct Query {
+    pub since: Option<String>,
+    /// Only elements whose name, value or role contains this text.
+    pub q: Option<String>,
+    /// Only this element and what is inside it, including off-screen items.
+    pub at: Option<u32>,
+    /// Approximate output token limit.
+    pub budget: usize,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Query {
+            since: None,
+            q: None,
+            at: None,
+            budget: DEFAULT_BUDGET,
+        }
+    }
+}
+
+/// Which part of a window an observation covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Full,
+    Delta,
+    Search,
+}
+
+#[derive(Debug)]
+pub struct Observation {
+    pub text: String,
+    pub version: String,
+    pub target: Target,
+    /// Lines printed with their content: (ref, body).
+    pub printed: Vec<(u32, String)>,
+    pub removed: Vec<u32>,
+    pub hidden: Vec<u32>,
+    pub back: Vec<u32>,
+}
+
+#[derive(Debug)]
+struct Snapshot {
+    id: String,
+    lines: Vec<Line>,
+    known: Known,
+}
+
+/// What the caller has been told: `Some(body)` is the content last sent for a
+/// ref, `None` marks a new element that did not fit the budget and is still owed.
+type Known = HashMap<u32, Option<String>>;
+
+#[derive(Debug, Default)]
+struct Window {
+    refs: RefTable,
+    history: VecDeque<Snapshot>,
+    /// Every element of the latest read, used to resolve refs. After a search
+    /// it includes off-screen elements.
+    current: Vec<Line>,
+}
+
+#[derive(Debug)]
+pub struct Memory {
+    counter: u64,
+    windows: HashMap<u64, Window>,
+}
+
+fn base36(mut n: u64) -> String {
+    let mut digits = Vec::new();
+    loop {
+        digits.push(std::char::from_digit((n % 36) as u32, 36).unwrap_or('0'));
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.iter().rev().collect()
+}
+
+impl Memory {
+    /// `seed` should differ between processes, so a version id from an earlier
+    /// run is not mistaken for one of ours.
+    pub fn new(seed: u64) -> Self {
+        Memory {
+            counter: 1296 + seed % 40_000,
+            windows: HashMap::new(),
+        }
+    }
+
+    pub fn latest(&self, window: u64) -> Option<&str> {
+        self.windows
+            .get(&window)?
+            .history
+            .back()
+            .map(|s| s.id.as_str())
+    }
+
+    /// The element currently behind a ref, if it still exists.
+    pub fn line(&self, window: u64, r: u32) -> Option<&Line> {
+        self.windows.get(&window)?.current.iter().find(|l| l.r == r)
+    }
+
+    /// For a ref that disappeared: a current element with the same role and name.
+    pub fn suggest(&self, window: u64, r: u32) -> Option<u32> {
+        let w = self.windows.get(&window)?;
+        let old = w
+            .history
+            .iter()
+            .rev()
+            .find_map(|s| s.lines.iter().find(|l| l.r == r))?;
+        let mut matches = w.current.iter().filter(|l| {
+            !l.hidden && l.node.role == old.node.role && l.node.name == old.node.name && l.r != r
+        });
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first.r)
+    }
+
+    /// Content of every visible line the caller currently knows about.
+    pub fn known_visible(&self, window: u64) -> BTreeMap<u32, String> {
+        let Some(s) = self.windows.get(&window).and_then(|w| w.history.back()) else {
+            return BTreeMap::new();
+        };
+        s.lines
+            .iter()
+            .filter(|l| !l.hidden && matches!(s.known.get(&l.r), Some(Some(_))))
+            .map(|l| (l.r, l.body.clone()))
+            .collect()
+    }
+
+    pub fn forget(&mut self, window: u64) {
+        self.windows.remove(&window);
+    }
+
+    /// Updates what refs resolve to without reporting anything, so a batch of
+    /// actions can follow the UI while the caller's baseline stays put.
+    pub fn refresh(&mut self, window: u64, root: &Node) {
+        let w = self.windows.entry(window).or_default();
+        let wide = Options {
+            include_offscreen: true,
+            max_items: usize::MAX,
+        };
+        w.current = render::lines(&compact(root, &wide), &mut w.refs);
+    }
+
+    /// Whether any current element's name or value contains `needle`.
+    pub fn contains_text(&self, window: u64, needle: &str) -> bool {
+        let needle = needle.to_lowercase();
+        self.windows.get(&window).is_some_and(|w| {
+            w.current.iter().filter(|l| !l.hidden).any(|l| {
+                l.node.name.to_lowercase().contains(&needle)
+                    || (!l.node.flags.has(crate::model::Flags::PASSWORD)
+                        && l.node
+                            .value
+                            .as_deref()
+                            .is_some_and(|v| v.to_lowercase().contains(&needle)))
+            })
+        })
+    }
+
+    /// Records a fresh read of a window and describes it as requested.
+    pub fn observe(
+        &mut self,
+        window: u64,
+        header: &str,
+        root: &Node,
+        query: &Query,
+    ) -> Observation {
+        self.counter += 1;
+        let id = base36(self.counter);
+        let w = self.windows.entry(window).or_default();
+        let lines = render::lines(&compact(root, &Options::default()), &mut w.refs);
+
+        let search = query.q.is_some() || query.at.is_some();
+        let (observation, baseline, known, current) = if search {
+            let wide = Options {
+                include_offscreen: true,
+                max_items: usize::MAX,
+            };
+            let expanded = render::lines(&compact(root, &wide), &mut w.refs);
+            let observation = find(header, &id, &expanded, query);
+            // A search shows a few lines. It must not become the new baseline,
+            // or later deltas would miss what changed outside those lines.
+            let (baseline, mut known) = match w.history.back() {
+                Some(s) => (s.lines.clone(), s.known.clone()),
+                None => (lines, Known::new()),
+            };
+            let covered: HashSet<u32> = baseline.iter().map(|l| l.r).collect();
+            known.extend(
+                observation
+                    .printed
+                    .iter()
+                    .filter(|p| covered.contains(&p.0))
+                    .map(|p| (p.0, Some(p.1.clone()))),
+            );
+            (observation, baseline, known, expanded)
+        } else {
+            let base = query
+                .since
+                .as_deref()
+                .and_then(|v| w.history.iter().find(|s| s.id == v));
+            let (observation, known) = match base {
+                Some(base) => delta(header, &id, base, &lines, query.budget),
+                None => {
+                    let note = query
+                        .since
+                        .as_deref()
+                        .map(|v| format!("base {v} not held, full state"));
+                    full(header, &id, &lines, query.budget, note.as_deref())
+                }
+            };
+            (observation, lines.clone(), known, lines)
+        };
+
+        w.current = current;
+        w.history.push_back(Snapshot {
+            id,
+            lines: baseline,
+            known,
+        });
+        while w.history.len() > HISTORY {
+            w.history.pop_front();
+        }
+        observation
+    }
+}
+
+fn focus_note(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .find(|l| !l.hidden && l.node.flags.has(crate::model::Flags::FOCUSED))
+        .map(|l| format!(" foc={}", l.r))
+        .unwrap_or_default()
+}
+
+fn full(
+    header: &str,
+    id: &str,
+    lines: &[Line],
+    budget: usize,
+    note: Option<&str>,
+) -> (Observation, Known) {
+    let visible: Vec<u32> = lines.iter().filter(|l| !l.hidden).map(|l| l.r).collect();
+    let chosen = render::select(lines, &visible, budget);
+    let mut text = format!("{header} v={id}{}", focus_note(lines));
+    if let Some(note) = note {
+        let _ = write!(text, " ({note})");
+    }
+    let mut printed = Vec::new();
+    for line in lines.iter().filter(|l| chosen.contains(&l.r)) {
+        text.push('\n');
+        text.push_str(&line.text());
+        printed.push((line.r, line.body.clone()));
+    }
+    let hidden: Vec<u32> = lines.iter().filter(|l| l.hidden).map(|l| l.r).collect();
+    if !hidden.is_empty() {
+        let _ = write!(text, "\nhidden {} (behind modal)", render::ranges(&hidden));
+    }
+    let omitted = visible.len() - chosen.len();
+    if omitted > 0 {
+        let _ = write!(
+            text,
+            "\n… {omitted} more lines (use q= or at=, or raise budget)"
+        );
+    }
+    if lines.is_empty() {
+        text.push_str("\n(no accessible elements; use look)");
+    }
+    let observation = Observation {
+        text,
+        version: id.to_string(),
+        target: Target::Full,
+        printed,
+        removed: Vec::new(),
+        hidden,
+        back: Vec::new(),
+    };
+    let known = observation
+        .printed
+        .iter()
+        .map(|(r, body)| (*r, Some(body.clone())))
+        .collect();
+    (observation, known)
+}
+
+fn delta(
+    header: &str,
+    id: &str,
+    base: &Snapshot,
+    lines: &[Line],
+    budget: usize,
+) -> (Observation, Known) {
+    let before: HashMap<u32, &Line> = base.lines.iter().map(|l| (l.r, l)).collect();
+    let now: HashMap<u32, &Line> = lines.iter().map(|l| (l.r, l)).collect();
+
+    let seen = |r: u32| matches!(base.known.get(&r), Some(Some(_)));
+    let mut upsert = Vec::new();
+    let mut back = Vec::new();
+    for line in lines.iter().filter(|l| !l.hidden) {
+        let old = before.get(&line.r);
+        match base.known.get(&line.r) {
+            // Compare with what was sent, not with the last read: the element
+            // may have changed while hidden or while it did not fit.
+            Some(Some(sent)) => {
+                if *sent != line.body {
+                    upsert.push(line.r);
+                } else if old.is_some_and(|o| o.hidden) {
+                    back.push(line.r);
+                }
+            }
+            Some(None) => upsert.push(line.r),
+            None => {
+                let news = match old {
+                    None => true,
+                    Some(o) => o.hidden || (o.body != line.body && line.priority == 0),
+                };
+                if news {
+                    upsert.push(line.r);
+                }
+            }
+        }
+    }
+    let mut removed = Vec::new();
+    let mut hidden = Vec::new();
+    for old in base.lines.iter().filter(|l| seen(l.r)) {
+        match now.get(&old.r) {
+            None => removed.push(old.r),
+            Some(line) if line.hidden && !old.hidden => hidden.push(old.r),
+            Some(_) => {}
+        }
+    }
+
+    // When most of the window is new, a plain listing is shorter than a diff.
+    let visible = lines.iter().filter(|l| !l.hidden).count();
+    if upsert.len() > 10 && upsert.len() * 10 > visible * 6 {
+        return full(header, id, lines, budget, Some("large change, full state"));
+    }
+
+    let chosen = render::select(lines, &upsert, budget);
+    let mut text = format!("{header} v={}>{id}{}", base.id, focus_note(lines));
+    let mut printed = Vec::new();
+    for line in lines.iter().filter(|l| chosen.contains(&l.r)) {
+        let new = !seen(line.r);
+        let _ = write!(text, "\n{} {}", if new { '+' } else { '~' }, line.text());
+        if let Some(parent) = line.parent {
+            if new && !chosen.contains(&parent) {
+                let _ = write!(text, " ^{parent}");
+            }
+        }
+        printed.push((line.r, line.body.clone()));
+    }
+    if !removed.is_empty() {
+        let _ = write!(text, "\n- {}", render::ranges(&removed));
+    }
+    if !hidden.is_empty() {
+        let _ = write!(text, "\nhidden {} (behind modal)", render::ranges(&hidden));
+    }
+    if !back.is_empty() {
+        let _ = write!(text, "\nback {}", render::ranges(&back));
+    }
+    let omitted = upsert.len() - chosen.len();
+    if omitted > 0 {
+        let _ = write!(text, "\n… {omitted} more changed lines (call state)");
+    }
+    if upsert.is_empty() && removed.is_empty() && hidden.is_empty() && back.is_empty() {
+        text.push_str(" no change");
+    }
+
+    let mut known = base.known.clone();
+    for (r, body) in &printed {
+        known.insert(*r, Some(body.clone()));
+    }
+    // New elements that did not fit stay owed. Changed ones keep their old
+    // entry, so the mismatch makes the next delta send them.
+    for r in &upsert {
+        if !chosen.contains(r) {
+            known.entry(*r).or_insert(None);
+        }
+    }
+    known.retain(|r, _| now.contains_key(r));
+    let observation = Observation {
+        text,
+        version: id.to_string(),
+        target: Target::Delta,
+        printed,
+        removed,
+        hidden,
+        back,
+    };
+    (observation, known)
+}
+
+fn find(header: &str, id: &str, lines: &[Line], query: &Query) -> Observation {
+    let by_ref: HashMap<u32, &Line> = lines.iter().map(|l| (l.r, l)).collect();
+    let inside = |line: &Line, root: u32| {
+        let mut cursor = Some(line.r);
+        while let Some(c) = cursor {
+            if c == root {
+                return true;
+            }
+            cursor = by_ref.get(&c).and_then(|l| l.parent);
+        }
+        false
+    };
+    let needle = query.q.as_deref().map(str::to_lowercase);
+    let hits: Vec<u32> = lines
+        .iter()
+        .filter(|l| !l.hidden)
+        .filter(|l| query.at.is_none_or(|root| inside(l, root)))
+        .filter(|l| {
+            needle.as_deref().is_none_or(|n| {
+                l.node.name.to_lowercase().contains(n)
+                    || l.node
+                        .value
+                        .as_deref()
+                        .filter(|_| !l.node.flags.has(crate::model::Flags::PASSWORD))
+                        .is_some_and(|v| v.to_lowercase().contains(n))
+                    || l.node.role.label() == n
+            })
+        })
+        .map(|l| l.r)
+        .collect();
+
+    // Matches first for the budget, then the ancestors that locate them.
+    let mut chosen = render::select(lines, &hits, query.budget);
+    let matched = chosen.len();
+    let mut ancestors = Vec::new();
+    for r in &chosen {
+        let mut cursor = by_ref.get(r).and_then(|l| l.parent);
+        while let Some(c) = cursor {
+            ancestors.push(c);
+            cursor = by_ref.get(&c).and_then(|l| l.parent);
+        }
+    }
+    chosen.extend(ancestors);
+
+    let mut text = format!("{header} v={id}");
+    let mut printed = Vec::new();
+    for line in lines.iter().filter(|l| chosen.contains(&l.r)) {
+        text.push('\n');
+        text.push_str(&line.text());
+        printed.push((line.r, line.body.clone()));
+    }
+    if hits.is_empty() {
+        match query.at {
+            Some(r) if !by_ref.contains_key(&r) => {
+                let _ = write!(text, "\nref {r} no longer exists");
+            }
+            _ => text.push_str("\nno match"),
+        }
+    } else if hits.len() > matched {
+        let _ = write!(
+            text,
+            "\n… {} more matches (narrow q= or raise budget)",
+            hits.len() - matched
+        );
+    }
+    Observation {
+        text,
+        version: id.to_string(),
+        target: Target::Search,
+        printed,
+        removed: Vec::new(),
+        hidden: Vec::new(),
+        back: Vec::new(),
+    }
+}

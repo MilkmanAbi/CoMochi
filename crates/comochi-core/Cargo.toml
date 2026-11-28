@@ -1,0 +1,18 @@
+[package]
+name = "comochi-core"
+description = "Platform-neutral engine: UI model, deltas, actions, policy and keep-awake rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = { workspace = true }
+comochi-proto = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

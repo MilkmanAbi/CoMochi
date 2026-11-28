@@ -1,0 +1,466 @@
+//! `act`: run steps in order under the rules of the current mode, stop at the
+//! first failure, and say what changed.
+
+use super::{Call, Engine, Reply};
+use crate::behaviour::{self, Behaviour};
+use crate::memory::Query;
+use crate::picture::Picture;
+use crate::platform::{Acted, Button, Control, Elements, Refusal, Settle, WindowId, WindowInfo};
+use crate::policy::Tier;
+use crate::render::clean;
+use crate::steps::{At, Condition, Step};
+use crate::Role;
+use comochi_proto::Content;
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+const MAX_STEPS: usize = 40;
+/// Stays well inside common client tool timeouts.
+const BATCH_LIMIT: Duration = Duration::from_secs(25);
+
+/// Between the steps of a batch a short gap is enough; the last step is followed
+/// by the read the caller sees, so it waits longer.
+const SETTLE_BETWEEN: Settle = Settle {
+    minimum: Duration::from_millis(15),
+    gap: Duration::from_millis(35),
+    maximum: Duration::from_millis(1500),
+};
+const SETTLE_LAST: Settle = Settle {
+    minimum: Duration::from_millis(30),
+    gap: Duration::from_millis(90),
+    maximum: Duration::from_millis(2000),
+};
+
+/// Roles whose live element may be reused to show something else.
+fn recycled(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Item | Role::Row | Role::Node | Role::Cell | Role::Link
+    )
+}
+
+/// The batch being run.
+struct Batch<'a> {
+    call: &'a Call,
+    number: u64,
+    info: WindowInfo,
+    behaviour: Behaviour,
+    control: Option<Box<dyn Control>>,
+    start: Instant,
+}
+
+impl Engine {
+    /// True if the person is looking at this window or one of its dialogs.
+    fn users_window(&mut self, window: WindowId) -> bool {
+        let front = self.platform.foreground();
+        front != 0 && (front == window || self.platform.popups(window).contains(&front))
+    }
+
+    /// Whether the person has stepped in since the batch began.
+    fn interrupted(&mut self, batch: &Batch<'_>) -> Option<String> {
+        if let Some(control) = &batch.control {
+            if control.stop_requested() {
+                self.stopped = true;
+                return Some(super::control::STOPPED.into());
+            }
+            if batch.behaviour.pause_on_touch && control.touched() {
+                return Some(super::control::PAUSED.into());
+            }
+        }
+        if batch.behaviour.avoid_users_window && self.users_window(batch.info.id) {
+            return Some(super::control::IN_USE.into());
+        }
+        None
+    }
+
+    /// Reads the window again if a dialog or menu has come or gone.
+    fn follow_dialogs(&mut self, batch: &Batch<'_>) -> Result<(), Refusal> {
+        let now = self.signature(batch.info.id);
+        let session = &batch.call.session;
+        let seen = self
+            .session(session)
+            .views
+            .get(&batch.number)
+            .filter(|v| v.elements.is_some())
+            .map(|v| v.signature.clone());
+        if seen != Some(now) {
+            self.refresh(session, batch.number, batch.info.id)
+                .map_err(|e| Refusal::new("gone", e))?;
+        }
+        Ok(())
+    }
+
+    /// The handle behind a ref, refusing anything that cannot be acted on.
+    fn handle_of(&mut self, batch: &Batch<'_>, r: u32) -> Result<u32, Refusal> {
+        let session = &batch.call.session;
+        let Some(line) = self.session(session).memory.line(batch.number, r) else {
+            let message = self.stale(session, batch.number, r);
+            return Err(Refusal::new("ref", message));
+        };
+        if line.hidden {
+            return Err(Refusal::new(
+                "behind_modal",
+                format!("ref {r} is behind a dialog or menu; deal with that first"),
+            ));
+        }
+        line.node
+            .handle
+            .ok_or_else(|| Refusal::new("ref", format!("ref {r} has no live element")))
+    }
+
+    /// A ref's element, checked to still be what the caller saw. The window is
+    /// read again only if that cheap check fails.
+    fn target(&mut self, batch: &Batch<'_>, r: u32) -> Result<u32, Refusal> {
+        self.follow_dialogs(batch)?;
+        let handle = self.handle_of(batch, r)?;
+        let session = &batch.call.session;
+        let Some(line) = self.session(session).memory.line(batch.number, r) else {
+            return Ok(handle);
+        };
+        let (shown, role) = (line.node.name.clone(), line.node.role);
+        let live = self.elements(batch)?.name(handle);
+        if live.is_some_and(|name| name == shown) {
+            return Ok(handle);
+        }
+        self.refresh(session, batch.number, batch.info.id)
+            .map_err(|e| Refusal::new("gone", e))?;
+        let handle = self.handle_of(batch, r)?;
+        match self.session(session).memory.line(batch.number, r) {
+            Some(line) if recycled(role) && line.node.name != shown => Err(Refusal::new(
+                "ref",
+                format!(
+                    "stale: ref {r} now shows \"{}\"; call state",
+                    clean(&line.node.name, 60)
+                ),
+            )),
+            _ => Ok(handle),
+        }
+    }
+
+    fn elements(&mut self, batch: &Batch<'_>) -> Result<&dyn Elements, Refusal> {
+        self.session(&batch.call.session)
+            .views
+            .get(&batch.number)
+            .and_then(|v| v.elements.as_deref())
+            .ok_or_else(|| Refusal::new("gone", "the window has not been read; call state"))
+    }
+
+    pub(super) fn act(&mut self, call: &Call, params: &Value) -> Result<Reply, String> {
+        let (number, info) = self.window(call, params, Tier::Full)?;
+        let steps = params["steps"]
+            .as_array()
+            .filter(|s| !s.is_empty())
+            .ok_or("steps must be a non-empty array like [\"click 3\"]")?;
+        if steps.len() > MAX_STEPS {
+            return Err(format!("at most {MAX_STEPS} steps"));
+        }
+        let observe = params["obs"].as_str().unwrap_or("delta");
+        if !matches!(observe, "delta" | "state" | "none") {
+            return Err("obs is delta, state or none".into());
+        }
+        // Reject a malformed batch before any of it runs.
+        let parsed = steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| Step::parse(s).map_err(|e| format!("step {}: {e}", i + 1)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let baseline = self
+            .session(&call.session)
+            .memory
+            .latest(number)
+            .map(str::to_string);
+        if baseline.is_none() && parsed.iter().any(|s| s.target().is_some()) {
+            return Err("call state first so refs exist".into());
+        }
+        let behaviour = behaviour::of(self.mode());
+        let only_waiting = parsed.iter().all(|s| matches!(s, Step::Wait { .. }));
+        if !only_waiting {
+            self.gate(&behaviour)?;
+            if behaviour.avoid_users_window && self.users_window(info.id) {
+                return Err(super::control::IN_USE.into());
+            }
+        }
+        // With a recent read, refs are verified one by one as they are used.
+        if baseline.is_none() {
+            self.refresh(&call.session, number, info.id)?;
+        }
+
+        let control = behaviour
+            .control
+            .as_ref()
+            .filter(|_| !only_waiting)
+            .map(|request| self.platform.control(request));
+        let mut batch = Batch {
+            call,
+            number,
+            info: info.clone(),
+            behaviour,
+            control,
+            start: Instant::now(),
+        };
+        let mut rungs: Vec<&str> = Vec::new();
+        let mut failure = None;
+        for (i, step) in parsed.iter().enumerate() {
+            let waiting = matches!(step, Step::Wait { .. });
+            // Policy can change while a batch runs.
+            if let Err(e) = self.allow(call, &info.app, info.pid, Tier::Full) {
+                failure = Some((i, step.describe(), e));
+                break;
+            }
+            if batch.start.elapsed() > BATCH_LIMIT {
+                failure = Some((i, step.describe(), "timeout: batch took too long".into()));
+                break;
+            }
+            if !waiting {
+                if let Some(why) = self.interrupted(&batch) {
+                    failure = Some((i, step.describe(), why));
+                    break;
+                }
+            }
+            let settle = if i + 1 == parsed.len() {
+                SETTLE_LAST
+            } else {
+                SETTLE_BETWEEN
+            };
+            let result = self.step(&mut batch, step, settle);
+            let (rung, ok) = match &result {
+                Ok(rung) => (*rung, true),
+                Err(r) => (r.code, false),
+            };
+            if !waiting {
+                self.log(call, &info.app, step.name(), step.target(), rung, ok);
+            }
+            match result {
+                Ok(rung) => rungs.push(rung),
+                Err(r) => {
+                    // These already read as complete sentences.
+                    let message = if matches!(r.code, "ref" | "stopped" | "paused") {
+                        r.detail
+                    } else {
+                        format!("{}: {}", r.code, r.detail)
+                    };
+                    failure = Some((i, step.describe(), message));
+                    break;
+                }
+            }
+            // The window may be gone, for example after "close".
+            if self.platform.window(info.id).is_none() {
+                if i + 1 < parsed.len() {
+                    failure = Some((i + 1, parsed[i + 1].describe(), "window closed".into()));
+                }
+                break;
+            }
+        }
+        // A stop pressed during the last step still counts.
+        if batch.control.as_ref().is_some_and(|c| c.stop_requested()) {
+            self.stopped = true;
+        }
+        drop(batch);
+
+        let total = parsed.len();
+        let mut text = match &failure {
+            None => format!("ok {total}/{total} {}", rungs.join(",")),
+            Some((i, what, why)) => format!("fail {}/{total} {what}: {why}", i + 1),
+        };
+        if self.stopped && failure.is_none() {
+            text.push('\n');
+            text.push_str(super::control::STOPPED);
+        }
+        match self.platform.window(info.id) {
+            None => {
+                self.forget(&call.session, number);
+                text.push_str("\nwindow closed");
+            }
+            Some(now) if observe != "none" => {
+                let query = Query {
+                    since: baseline.filter(|_| observe == "delta"),
+                    ..Default::default()
+                };
+                text.push('\n');
+                text.push_str(&self.observe(&call.session, number, &now, &query)?);
+            }
+            Some(_) => {}
+        }
+        Ok(Reply {
+            ok: failure.is_none(),
+            content: vec![Content::text(text)],
+        })
+    }
+
+    /// Runs one step and waits for the UI to react. Returns the route used.
+    fn step(&mut self, batch: &mut Batch<'_>, step: &Step, settle: Settle) -> Acted {
+        if let Step::Wait { condition, seconds } = step {
+            return self.wait(batch, condition, *seconds);
+        }
+        let window = batch.info.id;
+        let rules = batch.behaviour.input;
+        // A dialog that blocks the window takes the keys and the front.
+        let enabled = self.platform.window(window).is_some_and(|i| i.enabled);
+        let front = if enabled {
+            window
+        } else {
+            self.platform
+                .popups(window)
+                .first()
+                .copied()
+                .unwrap_or(window)
+        };
+        if batch.behaviour.bring_forward && !self.users_window(window) {
+            // Best effort: many actions work without it.
+            self.platform.bring_forward(front);
+        }
+        let mut watch = self.platform.watch(batch.info.pid);
+        // Held until the UI has settled, so the person's window stays in front.
+        let mut guard = batch
+            .behaviour
+            .protect_focus
+            .then(|| self.platform.guard(window));
+        let done = match step {
+            Step::Click {
+                at: At::Ref(r),
+                button,
+                count,
+            } => {
+                let handle = self.target(batch, *r)?;
+                let elements = self.elements(batch)?;
+                if *button == Button::Left && *count == 1 {
+                    elements.press(handle, rules)
+                } else {
+                    elements.click(handle, *button, *count, rules)
+                }
+            }
+            Step::Click {
+                at: At::Pixel(x, y),
+                button,
+                count,
+            } => {
+                let (origin, scale) = self
+                    .session(&batch.call.session)
+                    .views
+                    .get(&batch.number)
+                    .and_then(|v| v.picture)
+                    .ok_or_else(|| Refusal::new("no_picture", "call look before pixel clicks"))?;
+                let (sx, sy) = Picture::to_screen(origin, scale, *x, *y);
+                let now = self
+                    .platform
+                    .window(window)
+                    .ok_or_else(|| Refusal::new("gone", "the window closed"))?;
+                let r = now.rect;
+                if sx < r.x || sy < r.y || sx >= r.x + r.w || sy >= r.y + r.h {
+                    return Err(Refusal::new("outside", "that point is not in the window"));
+                }
+                if !now.enabled {
+                    return Err(Refusal::new("behind_modal", "a dialog blocks this window"));
+                }
+                self.platform
+                    .click_at(window, sx, sy, *button, *count, rules)
+            }
+            Step::Type { target, text } => {
+                let handle = match target {
+                    Some(r) => Some(self.target(batch, *r)?),
+                    None if !enabled => {
+                        return Err(Refusal::new("behind_modal", "give the ref to type into"))
+                    }
+                    None => {
+                        self.follow_dialogs(batch)?;
+                        None
+                    }
+                };
+                self.elements(batch)?.type_text(handle, text, rules)
+            }
+            Step::Set { target, value } => {
+                let handle = self.target(batch, *target)?;
+                self.elements(batch)?.set_value(handle, value)
+            }
+            Step::Key { combo } => self.platform.key(front, combo, rules),
+            Step::Scroll {
+                target,
+                direction,
+                pages,
+            } => {
+                self.target(batch, *target)?;
+                let mut chain = Vec::new();
+                let mut cursor = Some(*target);
+                while let Some(r) = cursor {
+                    let session = self.session(&batch.call.session);
+                    let Some(line) = session.memory.line(batch.number, r) else {
+                        break;
+                    };
+                    cursor = line.parent;
+                    if let Ok(handle) = self.handle_of(batch, r) {
+                        chain.push(handle);
+                    }
+                }
+                self.elements(batch)?
+                    .scroll(&chain, *direction, *pages, rules)
+            }
+            Step::Invoke { target, action } => {
+                let handle = self.target(batch, *target)?;
+                self.elements(batch)?.invoke(handle, action, rules)
+            }
+            Step::Wait { .. } => unreachable!("handled above"),
+        }?;
+        if let Some(guard) = &mut guard {
+            guard.check();
+        }
+        watch.settle(settle, &mut || {
+            if let Some(guard) = &mut guard {
+                guard.check();
+            }
+        });
+        Ok(done)
+    }
+
+    fn wait(&mut self, batch: &Batch<'_>, condition: &Condition, seconds: u64) -> Acted {
+        let start = Instant::now();
+        let limit = Duration::from_secs(seconds);
+        let session = &batch.call.session;
+        loop {
+            let left = BATCH_LIMIT.saturating_sub(batch.start.elapsed());
+            let mut watch = self.platform.watch(batch.info.pid);
+            if matches!(condition, Condition::Idle) {
+                let quiet = watch.settle(
+                    Settle {
+                        minimum: Duration::from_millis(150),
+                        gap: Duration::from_millis(300),
+                        maximum: limit.min(left),
+                    },
+                    &mut || {},
+                );
+                self.refresh(session, batch.number, batch.info.id)
+                    .map_err(|e| Refusal::new("gone", e))?;
+                return if quiet {
+                    Ok("idle")
+                } else {
+                    Err(Refusal::new("timeout", "still busy"))
+                };
+            }
+            self.refresh(session, batch.number, batch.info.id)
+                .map_err(|e| Refusal::new("gone", e))?;
+            let memory = &self.session(session).memory;
+            let met = match condition {
+                Condition::Text(t) => memory.contains_text(batch.number, t),
+                Condition::Gone(r) => memory.line(batch.number, *r).is_none_or(|l| l.hidden),
+                Condition::Idle => true,
+            };
+            if met {
+                return Ok("waited");
+            }
+            if batch.control.as_ref().is_some_and(|c| c.stop_requested()) {
+                self.stopped = true;
+                return Err(Refusal::new("stopped", super::control::STOPPED));
+            }
+            if start.elapsed() >= limit || left.is_zero() {
+                return Err(Refusal::new("timeout", "condition not met"));
+            }
+            watch.settle(
+                Settle {
+                    minimum: Duration::from_millis(100),
+                    gap: Duration::from_millis(50),
+                    maximum: Duration::from_millis(250),
+                },
+                &mut || {},
+            );
+        }
+    }
+}

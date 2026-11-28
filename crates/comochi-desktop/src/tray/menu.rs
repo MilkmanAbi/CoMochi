@@ -1,0 +1,224 @@
+//! The tray menu: what it offers, and which call each choice makes.
+
+use comochi_proto::{method, Mode, Status};
+use serde_json::{json, Value};
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenu,
+    HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    Mode(Mode),
+    Continue,
+    AwakeOff,
+    /// Minutes; `None` until turned off.
+    Awake(Option<u64>),
+    AwakeScreen,
+    DesktopShow,
+    DesktopHide,
+    DesktopEnd,
+    OpenFolder,
+    StopDaemon,
+    Exit,
+}
+
+impl Choice {
+    /// The call this choice makes, if it is one.
+    pub fn call(self) -> Option<(&'static str, Value)> {
+        let desktop = |command: &str| Some((method::DESKTOP, json!({ "command": command })));
+        match self {
+            Choice::Mode(mode) => Some((method::MODE, json!({ "set": mode }))),
+            // Setting a mode again asks to resume.
+            Choice::Continue => None,
+            Choice::AwakeOff => Some((method::AWAKE, json!({"on": false, "all": true}))),
+            Choice::Awake(None) => Some((method::AWAKE, json!({"on": true}))),
+            Choice::Awake(Some(minutes)) => {
+                Some((method::AWAKE, json!({"on": true, "minutes": minutes})))
+            }
+            Choice::AwakeScreen => Some((method::AWAKE, json!({"on": true, "display": true}))),
+            Choice::DesktopShow => desktop("show"),
+            Choice::DesktopHide => desktop("hide"),
+            Choice::DesktopEnd => desktop("close"),
+            Choice::StopDaemon => Some((method::SHUTDOWN, json!({}))),
+            Choice::OpenFolder | Choice::Exit => None,
+        }
+    }
+}
+
+struct Builder {
+    /// Menu ids are positions in this list, starting at 1.
+    choices: Vec<Choice>,
+}
+
+impl Builder {
+    fn item(&mut self, menu: HMENU, text: &str, choice: Choice, checked: bool, enabled: bool) {
+        self.choices.push(choice);
+        let mut flags = MF_STRING;
+        if checked {
+            flags |= MF_CHECKED;
+        }
+        if !enabled {
+            flags |= MF_GRAYED;
+        }
+        unsafe {
+            let _ = AppendMenuW(menu, flags, self.choices.len(), &HSTRING::from(text));
+        }
+    }
+
+    fn submenu(&mut self, menu: HMENU, text: &str, fill: impl FnOnce(&mut Self, HMENU)) {
+        let Ok(child) = (unsafe { CreatePopupMenu() }) else {
+            return;
+        };
+        fill(self, child);
+        unsafe {
+            let _ = AppendMenuW(menu, MF_POPUP, child.0 as usize, &HSTRING::from(text));
+        }
+    }
+}
+
+fn separator(menu: HMENU) {
+    unsafe {
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    }
+}
+
+fn heading(menu: HMENU, text: &str) {
+    unsafe {
+        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(text));
+    }
+}
+
+fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>) {
+    match status {
+        None => heading(menu, "CoMochi is not running"),
+        Some(status) => {
+            let stopped = if status.stopped { " (stopped)" } else { "" };
+            heading(menu, &format!("CoMochi: {}{stopped}", status.mode.name()));
+            if status.stopped {
+                builder.item(
+                    menu,
+                    "Let the agent continue",
+                    Choice::Continue,
+                    false,
+                    true,
+                );
+            }
+            separator(menu);
+            builder.submenu(menu, "Mode", |b, menu| {
+                for (mode, label) in [
+                    (Mode::Takeover, "Takeover (default)"),
+                    (Mode::HandsOff, "Hands-off"),
+                    (Mode::Background, "Background"),
+                    (Mode::Separate, "Separate desktop"),
+                ] {
+                    b.item(
+                        menu,
+                        label,
+                        Choice::Mode(mode),
+                        status.mode == mode,
+                        !status.locked || status.mode == mode,
+                    );
+                }
+            });
+            builder.submenu(menu, "Keep awake", |b, menu| {
+                b.item(menu, "Off", Choice::AwakeOff, !status.awake, true);
+                separator(menu);
+                b.item(menu, "For 1 hour", Choice::Awake(Some(60)), false, true);
+                b.item(menu, "For 4 hours", Choice::Awake(Some(240)), false, true);
+                b.item(menu, "Until turned off", Choice::Awake(None), false, true);
+                b.item(menu, "With the screen on", Choice::AwakeScreen, false, true);
+            });
+            builder.submenu(menu, "Separate desktop", |b, menu| {
+                let open = status.separate_open;
+                b.item(menu, "Show", Choice::DesktopShow, false, open);
+                b.item(menu, "Hide", Choice::DesktopHide, false, open);
+                b.item(menu, "End it", Choice::DesktopEnd, false, open);
+            });
+        }
+    }
+    separator(menu);
+    builder.item(
+        menu,
+        "Open settings folder",
+        Choice::OpenFolder,
+        false,
+        true,
+    );
+    builder.item(
+        menu,
+        "Stop CoMochi",
+        Choice::StopDaemon,
+        false,
+        status.is_some(),
+    );
+    builder.item(menu, "Close this icon", Choice::Exit, false, true);
+}
+
+/// Shows the menu at the pointer and returns what was chosen.
+pub fn show(owner: HWND, status: Option<&Status>) -> Option<Choice> {
+    let menu = unsafe { CreatePopupMenu() }.ok()?;
+    let mut builder = Builder {
+        choices: Vec::new(),
+    };
+    fill(&mut builder, menu, status);
+    let mut at = POINT::default();
+    let picked = unsafe {
+        let _ = GetCursorPos(&mut at);
+        // Without this the menu does not close when clicking elsewhere.
+        let _ = SetForegroundWindow(owner);
+        let picked = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            at.x,
+            at.y,
+            None,
+            owner,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+        picked.0 as usize
+    };
+    picked
+        .checked_sub(1)
+        .and_then(|i| builder.choices.get(i).copied())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offered(status: Option<&Status>) -> Vec<Choice> {
+        let menu = unsafe { CreatePopupMenu() }.expect("a menu");
+        let mut builder = Builder {
+            choices: Vec::new(),
+        };
+        fill(&mut builder, menu, status);
+        unsafe {
+            let _ = DestroyMenu(menu);
+        }
+        builder.choices
+    }
+
+    #[test]
+    fn the_menu_offers_what_fits_the_state() {
+        let idle = offered(None);
+        assert!(!idle.iter().any(|c| matches!(c, Choice::Mode(_))));
+        assert!(idle.contains(&Choice::Exit));
+        let status = Status {
+            version: "0".into(),
+            mode: Mode::Takeover,
+            locked: false,
+            stopped: true,
+            awake: false,
+            separate_open: false,
+        };
+        let running = offered(Some(&status));
+        assert!(running.contains(&Choice::Continue));
+        assert!(running.contains(&Choice::Mode(Mode::Background)));
+        assert!(running.contains(&Choice::StopDaemon));
+    }
+}
