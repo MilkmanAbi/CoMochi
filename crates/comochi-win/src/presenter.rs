@@ -28,7 +28,7 @@ impl WindowsPresenter {
 
 impl Presenter for WindowsPresenter {
     fn draw(&mut self, overlays: &[Overlay]) -> Result<(), String> {
-        overlay::show(overlays, 1.0)?;
+        overlay::show(overlays, overlay::text_scale())?;
         self.drawn = !overlays.is_empty();
         Ok(())
     }

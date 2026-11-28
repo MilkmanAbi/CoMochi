@@ -85,6 +85,8 @@ struct Card {
 }
 
 struct Style {
+    /// The person's text size, applied to fonts and card width.
+    text: f32,
     title: HFONT,
     body: HFONT,
     button: HFONT,
@@ -99,6 +101,12 @@ thread_local! {
 
 fn s(v: i32) -> i32 {
     STYLE.with_borrow(|st| st.as_ref().map_or(v, |st| v * st.scale / 96))
+}
+
+/// Card width, wider for larger text.
+fn card_width() -> i32 {
+    let text = STYLE.with_borrow(|st| st.as_ref().map_or(1.0, |st| st.text));
+    s((400.0 * text.min(1.6)) as i32)
 }
 
 fn high_contrast() -> bool {
@@ -143,8 +151,10 @@ fn style() {
     STYLE.with_borrow_mut(|st| {
         if st.is_none() {
             let scale = unsafe { GetDpiForSystem() }.max(96) as i32;
-            let px = |v: i32| v * scale / 96;
+            let text = crate::overlay::text_scale();
+            let px = |v: i32| (v as f32 * text) as i32 * scale / 96;
             *st = Some(Style {
+                text,
                 title: font(px(14), FW_BOLD.0 as i32),
                 body: font(px(19), FW_SEMIBOLD.0 as i32),
                 button: font(px(16), FW_NORMAL.0 as i32),
@@ -205,7 +215,7 @@ fn text_height(window: HWND, text: &str, font: HFONT, width: i32) -> i32 {
 
 /// Layout inside a card: (title top, body top, body height, bar top, buttons top, height).
 fn layout(window: HWND, notice: &Notice) -> (i32, i32, i32, i32, i32, i32) {
-    let width = s(400);
+    let width = card_width();
     let pad = s(16);
     let (title_font, body_font) = STYLE.with_borrow(|st| {
         let st = st.as_ref().expect("style");
@@ -255,7 +265,7 @@ fn add_button(parent: HWND, id: usize, text: &str, (x, y, w, h): (i32, i32, i32,
 }
 
 fn buttons(window: HWND, notice: &Notice, top: i32) {
-    let width = s(400);
+    let width = card_width();
     let pad = s(16);
     let full = width - pad * 2;
     let (h, gap) = (s(32), s(8));
@@ -362,7 +372,7 @@ fn paint(window: HWND) {
         (st.title, st.body)
     });
     let (title_top, body_top, body_h, bar, _, _) = layout(window, &notice);
-    let width = s(400);
+    let width = card_width();
     let pad = s(16);
     unsafe {
         let mut ps = PAINTSTRUCT::default();
@@ -490,7 +500,7 @@ fn create(notice: &Notice, serial: u64) -> Option<HWND> {
             WS_POPUP | WS_BORDER,
             0,
             0,
-            s(400),
+            card_width(),
             s(100),
             None,
             None,
@@ -532,7 +542,7 @@ fn place(window: HWND, notice: &Notice) {
             None,
             0,
             0,
-            s(400),
+            card_width(),
             height,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
         );

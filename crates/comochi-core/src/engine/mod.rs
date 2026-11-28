@@ -229,6 +229,7 @@ impl Engine {
         if state.release_on_disconnect {
             self.keeper.abandon(session, Instant::now());
             self.clear_overlays_of(session);
+            self.drop_cards_of(session);
             self.sessions.remove(session);
             self.policy.forget_session(session);
         }

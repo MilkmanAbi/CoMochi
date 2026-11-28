@@ -51,7 +51,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "assist",
-            "description": "Help the person see and do things; touches no app. Steps: \"arrow 5 'Click Send'\", \"highlight 5 'caption'\", \"spotlight w 'caption'\" (captions optional), \"label @x,y 'text'\", \"clear\", \"zoom 2 5\" (zoom 1 is normal), \"colors invert|grayscale|contrast|normal\", \"speak 'text'\", \"read 5\", \"beep done|attention|problem\", \"point 5\", \"wait click 5 60\" (until they click it). Targets: refs, @x,y, w (the window).",
+            "description": "Help the person see and do things; touches no app. Steps: \"arrow 5 'Click Send'\", \"highlight 5 'caption'\", \"spotlight w 'caption'\" (captions optional), \"label @x,y 'text'\", \"clear\", \"zoom 2 5\" (zoom 1 is normal), \"colors invert|grayscale|contrast|normal\", \"speak 'text'\", \"read 5\", \"beep done|attention|problem\", \"point 5\", \"wait click 5\" (until they click it, up to 20 s; repeat to wait longer). Targets: refs, @x,y, w (the window).",
             "inputSchema": {"type": "object", "properties": {
                 "w": {"type": "integer"},
                 "steps": {"type": "array", "items": {}}

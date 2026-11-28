@@ -29,13 +29,13 @@ whole window; give the window as `w`.
 | `read 5` | Read an element's text aloud (never a password) |
 | `beep info\|done\|attention\|problem` | A chime |
 | `point 5` | Move the pointer there (not in background mode) |
-| `wait click 5 [secs]` | Wait until the person clicks inside it (up to 120 s) |
+| `wait click 5 [secs]` | Wait until the person clicks inside it (up to 20 s a call; on `waiting`, send it again) |
 
 A guided step, one call each:
 
 ```
 mochictl assist --w 1 "spotlight 5 'Press Send to post your letter'" "speak 'Press the Send button.'"
-mochictl assist --w 1 "wait click 5 60"
+mochictl assist --w 1 "wait click 5"
 mochictl assist --w 1 "clear"
 ```
 
@@ -70,10 +70,13 @@ A question waits for the answer for a while; if none comes, the call says
 `waiting` with the card's id, and `notify` with that `id` collects it later.
 `notify` with no text lists recent cards and what the person did with them.
 
-Cards are ordinary windows with ordinary buttons: a screen reader reads them,
-they can be reached by keyboard, and one click answers. They never take focus
-from what the person is doing. Pressing Stop on a card stops the agent like
-Esc, and only the person can let it continue.
+Cards are ordinary windows with ordinary buttons: a screen reader reads them
+and can press their buttons, and one click answers. They never take focus from
+what the person is doing, which also means Tab does not reach them: someone who
+uses only a keyboard and no screen reader cannot press a card's buttons yet.
+Pressing Stop on a card stops the agent like Esc, and only the person can let
+it continue. Esc works only while the agent is acting in takeover or handsoff
+mode. A card whose agent has gone away is taken down.
 
 CoMochi shows its own card while a Windows permission prompt (User Account
 Control) is open, and refuses to act until the person has answered it.

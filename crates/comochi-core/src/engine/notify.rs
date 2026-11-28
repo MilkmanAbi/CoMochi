@@ -46,6 +46,22 @@ impl Engine {
         Ok(notice.id)
     }
 
+    /// Takes down a departed session's cards that would otherwise wait for
+    /// ever: nobody is left to act on Stop or an answer.
+    pub(super) fn drop_cards_of(&mut self, session: &str) {
+        let open: Vec<u64> = self
+            .notices
+            .entries
+            .iter()
+            .filter(|e| e.session == session && e.reply.is_none() && e.notice.kind.stays())
+            .map(|e| e.notice.id)
+            .collect();
+        for id in open {
+            self.presenter.dismiss(id);
+            self.notices.answer(id, Answer::Dismissed);
+        }
+    }
+
     /// Follows Windows permission prompts. Call every few seconds.
     pub(super) fn watch_prompts(&mut self) {
         if self.worker {

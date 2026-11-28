@@ -260,7 +260,8 @@ impl Engine {
                 while !self.presenter.clicked_inside(rect, since) {
                     if since.elapsed() >= limit {
                         return Err(format!(
-                            "timeout: no click there after {seconds} s; they may need more help"
+                            "waiting: no click there after {seconds} s; send the same step again \
+                             to keep waiting, or offer more help"
                         ));
                     }
                     self.platform.sleep(Duration::from_millis(100));

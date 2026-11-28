@@ -300,3 +300,26 @@ fn run(orders: Receiver<Order>, ready: Sender<Result<(), String>>) {
 pub fn window() -> Option<HWND> {
     unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowW(CLASS, None) }.ok()
 }
+
+/// The person's Windows text size (Settings, Accessibility, Text size), as a
+/// factor from 1 to 2.25.
+pub fn text_scale() -> f32 {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut percent: u32 = 100;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Accessibility"),
+            w!("TextScaleFactor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(std::ptr::from_mut(&mut percent).cast()),
+            Some(&mut size),
+        )
+    };
+    if read.is_err() {
+        return 1.0;
+    }
+    (percent.clamp(100, 225) as f32) / 100.0
+}

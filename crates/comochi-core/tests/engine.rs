@@ -1064,7 +1064,7 @@ fn assist_shows_tells_and_waits_for_the_person() {
     rig.fails(
         "assist",
         json!({"w": 1, "steps": ["wait click 2 1"]}),
-        "timeout: no click there",
+        "waiting: no click there",
     );
     rig.world.borrow_mut().clicks.push((115, 12));
     let text = rig.ok("assist", json!({"w": 1, "steps": ["wait click 2 5"]}));
@@ -1195,4 +1195,19 @@ fn stop_on_a_card_and_windows_permission_prompts_hold_the_agent() {
     rig.engine.tick();
     assert_eq!(rig.log(), ["dismiss n1"]);
     rig.ok("act", json!({"w": 1, "steps": ["click 2"], "obs": "none"}));
+}
+
+#[test]
+fn a_departed_agent_leaves_no_cards_waiting() {
+    let mut rig = Rig::new("notify-gone", allow());
+    rig.call_as("m", "hello", json!({"ephemeral": true}));
+    rig.call_as(
+        "m",
+        "notify",
+        json!({"text": "Working", "kind": "progress"}),
+    );
+    rig.call_as("m", "notify", json!({"text": "Noted"}));
+    rig.log();
+    rig.engine.disconnected("m");
+    assert_eq!(rig.log(), ["dismiss n1"]);
 }

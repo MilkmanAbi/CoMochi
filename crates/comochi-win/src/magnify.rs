@@ -6,8 +6,8 @@ use crate::process;
 use comochi_core::platform::Point;
 use comochi_core::present::Colours;
 use windows::Win32::UI::Magnification::{
-    MagInitialize, MagSetFullscreenColorEffect, MagSetFullscreenTransform, MagUninitialize,
-    MAGCOLOREFFECT,
+    MagGetFullscreenColorEffect, MagInitialize, MagSetFullscreenColorEffect,
+    MagSetFullscreenTransform, MagUninitialize, MAGCOLOREFFECT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
@@ -64,14 +64,32 @@ impl Magnifier {
         Ok(())
     }
 
-    pub fn colours(&mut self, colours: Colours) -> Result<(), String> {
-        if colours != Colours::Normal && running("backdrop.exe") {
-            return Err(
-                "conflict: Backdrop's colour filter is running; only one can set screen colours"
-                    .into(),
-            );
+    /// Whether some other program has the screen colours changed.
+    fn someone_else_tints(&self) -> bool {
+        if self.tinted {
+            return false;
         }
+        let mut now = MAGCOLOREFFECT::default();
+        if !unsafe { MagGetFullscreenColorEffect(&mut now) }.as_bool() {
+            return false;
+        }
+        (0..25).any(|i| {
+            let identity = if i % 6 == 0 { 1.0 } else { 0.0 };
+            (now.transform[i] - identity).abs() > 1e-3
+        })
+    }
+
+    pub fn colours(&mut self, colours: Colours) -> Result<(), String> {
         self.start()?;
+        if colours != Colours::Normal && self.someone_else_tints() {
+            self.stop_if_idle();
+            let who = if running("backdrop.exe") {
+                "Backdrop's colour filter is on"
+            } else {
+                "another program already changes the screen colours"
+            };
+            return Err(format!("conflict: {who}; turn it off first"));
+        }
         let mut effect = MAGCOLOREFFECT::default();
         let m = &mut effect.transform;
         // Row = input channel, column = output channel, row 4 = offset.

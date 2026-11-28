@@ -78,7 +78,7 @@ learn, cannot see well, or should do a step themselves.
 ```
 mochictl assist --w 1 "arrow 5 'Click Send to post your letter'"
 mochictl assist --w 1 "spotlight 5" "speak 'Now press the blue Send button'"
-mochictl assist --w 1 "wait click 5 60"     until they click it (guided steps)
+mochictl assist --w 1 "wait click 5"       until they click it (20 s; repeat to wait on)
 mochictl assist "zoom 2"  /  "zoom 1"        magnify the screen / back to normal
 mochictl assist "colors contrast"            invert | grayscale | contrast | normal
 mochictl assist --w 1 "read 7"               read an element aloud

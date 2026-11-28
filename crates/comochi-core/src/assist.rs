@@ -6,8 +6,9 @@ use crate::present::{Chime, Colours};
 use crate::steps::{literal, place, split_word, whole, At};
 use serde_json::{json, Value};
 
-/// Longest a guided step waits for the person.
-pub const MAX_WAIT_SECONDS: u64 = 120;
+/// Longest one call waits for the person's click; within client timeouts, and
+/// short enough not to hold up other callers. Waiting longer is another call.
+pub const MAX_WAIT_SECONDS: u64 = 20;
 pub const MAX_ZOOM: f64 = 8.0;
 
 const OPS: &str =
@@ -154,7 +155,7 @@ impl Help {
                     spot: target(2)?,
                     seconds: arg(3)
                         .and_then(whole)
-                        .unwrap_or(30)
+                        .unwrap_or(MAX_WAIT_SECONDS)
                         .clamp(1, MAX_WAIT_SECONDS),
                 }
             }
@@ -263,7 +264,7 @@ mod tests {
             ("read 9", json!(["read", 9])),
             ("beep done", json!(["beep", "done"])),
             ("point 3", json!(["point", 3])),
-            ("wait click 3 60", json!(["wait", "click", 3, 60])),
+            ("wait click 3 15", json!(["wait", "click", 3, 15])),
             ("clear", json!(["clear"])),
         ] {
             assert_eq!(parse(text), Help::parse(&array).unwrap(), "{text}");
