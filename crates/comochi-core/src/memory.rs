@@ -536,6 +536,11 @@ fn tab_order(header: &str, id: &str, lines: &[Line], budget: usize) -> Observati
         .iter()
         .position(|l| l.node.flags.has(crate::model::Flags::FOCUSED));
     let mut text = format!("{header} v={id} (Tab order, presses from focus; estimates)");
+    if focused.is_none() {
+        text.push_str(
+            "\nnothing has focus yet, so counts may be one short; `tab <ref>` checks and corrects",
+        );
+    }
     let mut printed = Vec::new();
     let mut used = 0;
     // Nearest first, so a tight budget keeps what is cheapest to reach.

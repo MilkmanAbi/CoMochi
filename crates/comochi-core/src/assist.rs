@@ -214,6 +214,11 @@ fn tuple_from_text(text: &str) -> Result<Vec<Value>, String> {
                 tuple.push(json!(first));
             }
             if !after.is_empty() {
+                // `['caption']` is how optional text is written in help.
+                let after = after
+                    .strip_prefix('[')
+                    .and_then(|a| a.strip_suffix(']'))
+                    .map_or(after, str::trim);
                 tuple.push(json!(literal(after)?));
             }
         }
@@ -235,6 +240,10 @@ mod tests {
         for (text, array) in [
             ("arrow 5 'Click Send'", json!(["arrow", 5, "Click Send"])),
             ("arrow 5 Click Send", json!(["arrow", 5, "Click Send"])),
+            (
+                "highlight 2 ['Type here']",
+                json!(["highlight", 2, "Type here"]),
+            ),
             ("highlight @10,20", json!(["highlight", [10, 20]])),
             (
                 "spotlight w 'This window'",
