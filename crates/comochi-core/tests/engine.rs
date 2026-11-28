@@ -1247,3 +1247,45 @@ fn a_departed_agent_leaves_no_cards_waiting() {
     rig.engine.disconnected("m");
     assert_eq!(rig.log(), ["dismiss n1"]);
 }
+
+#[test]
+fn elements_are_found_by_name_without_reading_the_window_first() {
+    let mut rig = Rig::new("find", allow());
+    rig.ok("apps", json!({}));
+    // No state call: the names are looked up when each step runs.
+    let text = rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["set edit:Name 'Ann'", "click \"Apply\""]}),
+    );
+    assert!(text.starts_with("ok 2/2"), "{text}");
+    assert!(
+        !text.contains('\n'),
+        "nothing to compare with, so nothing more: {text}"
+    );
+    assert_eq!(rig.world.borrow().status, "applied Ann");
+    // Mistakes say what is there.
+    rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["click Print"]}),
+        "click Print: not_found",
+    );
+    // A ref still needs a read first; a name never does.
+    let mut fresh = Rig::new("find-refs", allow());
+    fresh.ok("apps", json!({}));
+    fresh.fails(
+        "act",
+        json!({"w": 1, "steps": ["click 2"]}),
+        "call state first",
+    );
+    // Assist takes names too.
+    let shown = rig.ok(
+        "assist",
+        json!({"w": 1, "steps": ["arrow button:Apply 'Press here'"]}),
+    );
+    assert!(shown.starts_with("ok 1/1"), "{shown}");
+    // Something already gone counts as gone.
+    rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["wait gone \"Not here\""], "obs": "none"}),
+    );
+}

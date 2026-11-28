@@ -30,18 +30,19 @@ pub fn definitions() -> Value {
         },
         {
             "name": "look",
-            "description": "Screenshot of window w, only when text is not enough. marks labels refs; at crops to a ref.",
+            "description": "Screenshot of window w when state is not enough. marks: label refs; at: crop to a ref; text: OCR words with @x,y instead (images, canvases).",
             "inputSchema": {"type": "object", "properties": {
                 "w": w.clone(),
                 "at": {"type": "integer"},
                 "size": {"enum": ["s", "m", "l"]},
-                "marks": {"type": "boolean"}
+                "marks": {"type": "boolean"},
+                "text": {"type": "boolean"}
             }, "required": ["w"]},
             "annotations": {"readOnlyHint": true}
         },
         {
             "name": "act",
-            "description": "Run steps in order; stops at the first failure; returns what changed. Steps: \"click 3\", \"click @120,80 right\", \"click 3 left 2\" (double), \"type 4 'text'\", \"set 4 'value'\", \"key ctrl+s\", \"key tab*3\", \"tab 9\" (focus by Tab), \"scroll 7 down 2\", \"scroll @x,y up\", \"drag 3 @400,90\", \"hover 3\", \"tap 3\", \"hold 3\", \"swipe 3 left 50\" (% of window), \"pinch 3 out\", \"rotate 3 90\", \"draw 5 10,50 90,50 | 50,10 50,90\" (pen strokes, % of 5's box; or @x,y points), \"invoke 5 expand|show\", \"wait idle\", \"wait text 'x' 10\", \"wait gone 3\". Targets are refs or @x,y pixels of the last look.",
+            "description": "Run steps in order; stops at the first failure; returns what changed. Steps: \"click 3\", \"click @120,80 right\", \"click 3 left 2\" (double), \"type 4 'text'\", \"set 4 'value'\", \"key ctrl+s\", \"key tab*3\", \"tab 9\" (focus by Tab), \"scroll 7 down 2\", \"scroll @x,y up\", \"drag 3 @400,90\", \"hover 3\", \"tap 3\", \"hold 3\", \"swipe 3 left 50\" (% of window), \"pinch 3 out\", \"rotate 3 90\", \"draw 5 10,50 90,50 | 50,10 50,90\" (pen strokes, % of 5's box; or @x,y points), \"invoke 5 expand|show\", \"wait idle\", \"wait text 'x' 10\", \"wait gone 3\". Targets: refs, names (\"Save\", button:Save, #id; no state needed) or @x,y of the last look.",
             "inputSchema": {"type": "object", "properties": {
                 "w": w,
                 "steps": {"type": "array", "items": {}},
@@ -72,7 +73,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "mode",
-            "description": "Show or set how the PC is shared. takeover (default): use the screen. handsoff: use it, the user will not touch it. background: never take focus or the mouse. separate: your own desktop. close ends the separate desktop. Set it to match what the user asks.",
+            "description": "Show or set how the PC is shared, as the user asks. takeover (default): use the screen. handsoff: the user will not touch it. background: never take focus or the mouse. separate: your own desktop (close ends it).",
             "inputSchema": {"type": "object", "properties": {
                 "set": {"enum": ["takeover", "handsoff", "background", "separate"]},
                 "close": {"type": "boolean"}

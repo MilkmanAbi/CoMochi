@@ -31,6 +31,7 @@ pub mod focus;
 pub mod input;
 pub mod logging;
 pub mod magnify;
+pub mod ocr;
 pub mod overlay;
 pub mod platform;
 pub mod power;

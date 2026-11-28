@@ -3,6 +3,7 @@
 
 use super::{Call, Engine, Reply};
 use crate::behaviour::{self, Behaviour};
+use crate::find::{self, Find};
 use crate::memory::Query;
 use crate::picture::Picture;
 use crate::platform::{
@@ -18,6 +19,8 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 const MAX_STEPS: usize = 40;
+/// Refs from here up stand for descriptors, resolved when their step runs.
+const FIND_BASE: u32 = 4_000_000_000;
 /// Mouse wheel notches for one page of scrolling at a point.
 const NOTCHES_PER_PAGE: u32 = 5;
 /// Stays well inside common client tool timeouts.
@@ -36,6 +39,15 @@ const SETTLE_LAST: Settle = Settle {
     maximum: Duration::from_millis(2000),
 };
 
+/// A step for messages, naming descriptors as written.
+fn describe(step: &Step, finds: &[Find]) -> String {
+    let mut text = step.describe();
+    for (i, find) in finds.iter().enumerate().rev() {
+        text = text.replace(&(FIND_BASE + i as u32).to_string(), &find.text);
+    }
+    text
+}
+
 /// Roles whose live element may be reused to show something else.
 fn recycled(role: Role) -> bool {
     matches!(
@@ -52,6 +64,8 @@ struct Batch<'a> {
     behaviour: Behaviour,
     control: Option<Box<dyn Control>>,
     start: Instant,
+    /// The batch's descriptors, by `FIND_BASE + index`.
+    finds: Vec<Find>,
 }
 
 impl Engine {
@@ -164,23 +178,45 @@ impl Engine {
         if steps.len() > MAX_STEPS {
             return Err(format!("at most {MAX_STEPS} steps"));
         }
-        let observe = params["obs"].as_str().unwrap_or("delta");
+        let mut observe = params["obs"].as_str().unwrap_or("delta");
         if !matches!(observe, "delta" | "state" | "none") {
             return Err("obs is delta, state or none".into());
         }
-        // Reject a malformed batch before any of it runs.
-        let parsed = steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| Step::parse(s).map_err(|e| format!("step {}: {e}", i + 1)))
-            .collect::<Result<Vec<_>, _>>()?;
+        // Reject a malformed batch before any of it runs. Descriptors wait for
+        // their step: what they name may appear only after earlier steps.
+        let mut finds: Vec<Find> = Vec::new();
+        let mut parsed = Vec::with_capacity(steps.len());
+        for (i, s) in steps.iter().enumerate() {
+            let mut hold = |f: &Find| {
+                finds.push(f.clone());
+                Ok(FIND_BASE + (finds.len() - 1) as u32)
+            };
+            parsed
+                .push(Step::parse_with(s, &mut hold).map_err(|e| format!("step {}: {e}", i + 1))?);
+        }
         let baseline = self
             .session(&call.session)
             .memory
             .latest(number)
             .map(str::to_string);
-        if baseline.is_none() && parsed.iter().any(|s| s.target().is_some()) {
-            return Err("call state first so refs exist".into());
+        let mut plain_refs = false;
+        for step in &parsed {
+            let _ = step.map_refs(&mut |r| {
+                plain_refs |= r < FIND_BASE;
+                Ok(r)
+            });
+        }
+        if baseline.is_none() {
+            if plain_refs {
+                return Err("call state first so refs exist".into());
+            }
+            // Acting by name alone: nothing has been shown, so nothing to compare.
+            if params["obs"].is_null() {
+                observe = "none";
+            }
+            if !finds.is_empty() {
+                self.refresh(&call.session, number, info.id)?;
+            }
         }
         let behaviour = behaviour::of(self.mode());
         let only_waiting = parsed.iter().all(|s| matches!(s, Step::Wait { .. }));
@@ -207,6 +243,7 @@ impl Engine {
             behaviour,
             control,
             start: Instant::now(),
+            finds,
         };
         let mut rungs: Vec<String> = Vec::new();
         let mut failure = None;
@@ -214,16 +251,20 @@ impl Engine {
             let waiting = matches!(step, Step::Wait { .. });
             // Policy can change while a batch runs.
             if let Err(e) = self.allow(call, &info.app, info.pid, Tier::Full) {
-                failure = Some((i, step.describe(), e));
+                failure = Some((i, describe(step, &batch.finds), e));
                 break;
             }
             if batch.start.elapsed() > BATCH_LIMIT {
-                failure = Some((i, step.describe(), "timeout: batch took too long".into()));
+                failure = Some((
+                    i,
+                    describe(step, &batch.finds),
+                    "timeout: batch took too long".into(),
+                ));
                 break;
             }
             if !waiting {
                 if let Some(why) = self.interrupted(&batch) {
-                    failure = Some((i, step.describe(), why));
+                    failure = Some((i, describe(step, &batch.finds), why));
                     break;
                 }
             }
@@ -231,6 +272,30 @@ impl Engine {
                 SETTLE_LAST
             } else {
                 SETTLE_BETWEEN
+            };
+            let found;
+            let step = match self.resolve_finds(&batch, step) {
+                Ok(Some(s)) => {
+                    found = s;
+                    &found
+                }
+                Ok(None) => step,
+                Err(why) => {
+                    // A thing to wait to be gone that is not there is gone.
+                    if matches!(
+                        step,
+                        Step::Wait {
+                            condition: Condition::Gone(_),
+                            ..
+                        }
+                    ) && why.starts_with("not_found")
+                    {
+                        rungs.push("waited".into());
+                        continue;
+                    }
+                    failure = Some((i, describe(step, &batch.finds), why));
+                    break;
+                }
             };
             let result = self.step(&mut batch, step, settle);
             let (rung, ok) = match &result {
@@ -249,14 +314,18 @@ impl Engine {
                     } else {
                         format!("{}: {}", r.code, r.detail)
                     };
-                    failure = Some((i, step.describe(), message));
+                    failure = Some((i, describe(step, &batch.finds), message));
                     break;
                 }
             }
             // The window may be gone, for example after "close".
             if self.platform.window(info.id).is_none() {
                 if i + 1 < parsed.len() {
-                    failure = Some((i + 1, parsed[i + 1].describe(), "window closed".into()));
+                    failure = Some((
+                        i + 1,
+                        describe(&parsed[i + 1], &batch.finds),
+                        "window closed".into(),
+                    ));
                 }
                 break;
             }
@@ -295,6 +364,26 @@ impl Engine {
             ok: failure.is_none(),
             content: vec![Content::text(text)],
         })
+    }
+
+    /// The step with its descriptors turned into refs, read from the window
+    /// as it is now; `None` when it has none.
+    fn resolve_finds(&mut self, batch: &Batch<'_>, step: &Step) -> Result<Option<Step>, String> {
+        let mut any = false;
+        let _ = step.map_refs(&mut |r| {
+            any |= r >= FIND_BASE;
+            Ok(r)
+        });
+        if !any {
+            return Ok(None);
+        }
+        self.refresh(&batch.call.session, batch.number, batch.info.id)?;
+        let lines = self.session(&batch.call.session).memory.lines(batch.number);
+        step.map_refs(&mut |r| match r.checked_sub(FIND_BASE) {
+            Some(i) => find::resolve(lines, &batch.finds[i as usize]),
+            None => Ok(r),
+        })
+        .map(Some)
     }
 
     /// A screen point for a step: the middle of an element (scrolled into

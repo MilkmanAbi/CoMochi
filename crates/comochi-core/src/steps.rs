@@ -2,8 +2,18 @@
 //! `["click", 3]` or a string such as `"click 3"`; both go through one parser,
 //! so the command line and MCP accept exactly the same things.
 
+use crate::find::Find;
 use crate::platform::{Button, Direction};
 use serde_json::{json, Value};
+use std::cell::RefCell;
+
+/// Turns a descriptor (`"Save"`, `button:Save`, `#id`) into a ref.
+pub type Resolve<'a> = &'a mut dyn FnMut(&Find) -> Result<u32, String>;
+
+/// For parsing without a window: descriptors are refused.
+pub fn no_descriptors(find: &Find) -> Result<u32, String> {
+    Err(format!("`{}` is not a ref", find.text))
+}
 
 pub const MAX_WAIT_SECONDS: u64 = 20;
 /// Most presses of one key in one step.
@@ -31,14 +41,14 @@ impl At {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Condition {
     Idle,
     Text(String),
     Gone(u32),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Click {
         at: At,
@@ -131,18 +141,29 @@ pub(crate) fn real(value: &Value) -> Option<f64> {
         .filter(|n| n.is_finite())
 }
 
-/// An element ref, `@x,y` or `[x,y]`.
-pub(crate) fn place(value: Option<&Value>) -> Option<Result<At, String>> {
+/// A ref, or a descriptor turned into one.
+pub(crate) fn ref_of(value: &Value, resolve: &RefCell<Resolve<'_>>) -> Result<u32, String> {
+    if let Some(r) = whole(value).and_then(|r| u32::try_from(r).ok()) {
+        return Ok(r);
+    }
+    match value.as_str().and_then(Find::parse) {
+        Some(find) => (resolve.borrow_mut())(&find),
+        None => Err("a target is a ref number, a name such as \"Save\", or @x,y".into()),
+    }
+}
+
+/// An element ref, a descriptor, `@x,y` or `[x,y]`.
+pub(crate) fn place_with(
+    value: Option<&Value>,
+    resolve: &RefCell<Resolve<'_>>,
+) -> Option<Result<At, String>> {
     Some(match value? {
         Value::Array(p) => match (p.first().and_then(real), p.get(1).and_then(real)) {
             (Some(x), Some(y)) => Ok(At::Pixel(x, y)),
             _ => Err("a pixel target is [x,y]".into()),
         },
         Value::String(s) if s.trim_start().starts_with('@') => pixel(s),
-        other => whole(other)
-            .and_then(|r| u32::try_from(r).ok())
-            .map(At::Ref)
-            .ok_or_else(|| "a target is a ref number or @x,y".into()),
+        other => ref_of(other, resolve).map(At::Ref),
     })
 }
 
@@ -163,31 +184,36 @@ fn seconds_as_millis(value: Option<&Value>, default: f64, low: f64, high: f64) -
 
 impl Step {
     pub fn parse(value: &Value) -> Result<Step, String> {
+        Step::parse_with(value, &mut no_descriptors)
+    }
+
+    /// Parses a step, turning descriptors into refs with `resolve`.
+    pub fn parse_with(value: &Value, resolve: Resolve<'_>) -> Result<Step, String> {
+        let resolve = RefCell::new(resolve);
         match value {
-            Value::String(text) => Step::from_tuple(&tuple_from_text(text)?),
-            Value::Array(list) => Step::from_tuple(list),
+            Value::String(text) => Step::from_tuple(&tuple_from_text(text)?, &resolve),
+            Value::Array(list) => Step::from_tuple(list, &resolve),
             _ => Err("each step is a string like \"click 3\" or an array".into()),
         }
     }
 
-    fn from_tuple(list: &[Value]) -> Result<Step, String> {
+    fn from_tuple(list: &[Value], resolve: &RefCell<Resolve<'_>>) -> Result<Step, String> {
         let op = list.first().and_then(Value::as_str).ok_or("missing op")?;
         let arg = |i: usize| list.get(i).filter(|v| !v.is_null());
-        let reference = |i: usize| {
-            arg(i)
-                .and_then(whole)
-                .and_then(|r| u32::try_from(r).ok())
-                .ok_or_else(|| format!("{op} needs a ref number"))
+        let reference = |i: usize| match arg(i) {
+            Some(v) => ref_of(v, resolve),
+            None => Err(format!("{op} needs a ref number or a name")),
         };
-        let target =
-            |i: usize| place(arg(i)).unwrap_or_else(|| Err(format!("{op} needs a target")));
+        let target = |i: usize| {
+            place_with(arg(i), resolve).unwrap_or_else(|| Err(format!("{op} needs a target")))
+        };
         let text = |i: usize| match arg(i) {
             Some(Value::String(s)) => Ok(s.clone()),
             Some(Value::Number(n)) => Ok(n.to_string()),
             _ => Err(format!("{op} needs text")),
         };
         if op == "draw" {
-            return draw(&list[1..]);
+            return draw(&list[1..], resolve);
         }
         let most = match op {
             "swipe" => 5,
@@ -380,6 +406,46 @@ impl Step {
         )
     }
 
+    /// The same step with every ref passed through `f`.
+    pub fn map_refs(&self, f: &mut dyn FnMut(u32) -> Result<u32, String>) -> Result<Step, String> {
+        fn at(a: &mut At, f: &mut dyn FnMut(u32) -> Result<u32, String>) -> Result<(), String> {
+            if let At::Ref(r) = a {
+                *r = f(*r)?;
+            }
+            Ok(())
+        }
+        let mut step = self.clone();
+        match &mut step {
+            Step::Click { at: a, .. }
+            | Step::Scroll { at: a, .. }
+            | Step::Hover { at: a, .. }
+            | Step::Tap { at: a, .. }
+            | Step::Hold { at: a, .. }
+            | Step::Swipe { at: a, .. }
+            | Step::Pinch { at: a, .. }
+            | Step::Rotate { at: a, .. } => at(a, f)?,
+            Step::Drag { from, to, .. } => {
+                at(from, f)?;
+                at(to, f)?;
+            }
+            Step::Type {
+                target: Some(r), ..
+            }
+            | Step::Draw {
+                within: Some(r), ..
+            }
+            | Step::Set { target: r, .. }
+            | Step::Tab { target: r }
+            | Step::Invoke { target: r, .. }
+            | Step::Wait {
+                condition: Condition::Gone(r),
+                ..
+            } => *r = f(*r)?,
+            _ => {}
+        }
+        Ok(step)
+    }
+
     /// For failure messages, without repeating any typed text.
     pub fn describe(&self) -> String {
         match self.target() {
@@ -391,20 +457,24 @@ impl Step {
 
 /// `draw 7 10,50 40,20 | 60,20 90,50`: strokes split by `|`; a leading ref
 /// makes the points percent of that element's box.
-fn draw(items: &[Value]) -> Result<Step, String> {
+fn draw(items: &[Value], resolve: &RefCell<Resolve<'_>>) -> Result<Step, String> {
     let usage =
         "draw is `draw <ref> x,y x,y ...` (percent of the element) or `draw @x,y @x,y ...` \
                  (picture pixels); `|` starts a new stroke";
     let mut items = items.iter().peekable();
-    let within = match items.peek() {
-        Some(Value::Number(_)) => Some(whole(items.next().unwrap())),
-        Some(Value::String(s)) if s.trim().parse::<u32>().is_ok() => {
-            Some(whole(items.next().unwrap()))
+    // The element: a ref, or a descriptor (a word that is not a point).
+    let names_element = |v: &Value| match v {
+        Value::Number(_) => true,
+        Value::String(s) => {
+            let s = s.trim();
+            s != "|" && !s.starts_with('@') && (!s.contains(',') || Find::explicit(s))
         }
+        _ => false,
+    };
+    let within = match items.peek() {
+        Some(v) if names_element(v) => Some(ref_of(items.next().expect("peeked"), resolve)?),
         _ => None,
-    }
-    .map(|r| r.and_then(|r| u32::try_from(r).ok()).ok_or(usage))
-    .transpose()?;
+    };
     let mut strokes: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
     for item in items {
         let point = match item {
@@ -454,6 +524,46 @@ pub(crate) fn pixel(text: &str) -> Result<At, String> {
         _ => Err(bad()),
     }
 }
+/// Words, keeping quoted parts together: `click "Save as"` has two.
+pub(crate) fn tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    for c in text.chars() {
+        match quote {
+            Some(q) => {
+                word.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None if c.is_whitespace() => {
+                if !word.is_empty() {
+                    out.push(std::mem::take(&mut word));
+                }
+            }
+            None => {
+                if c == '"' || (c == '\'' && (word.is_empty() || word.ends_with(':'))) {
+                    quote = Some(c);
+                }
+                word.push(c);
+            }
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// The first word, kept whole if quoted, and what follows it.
+pub(crate) fn split_target(text: &str) -> (&str, &str) {
+    let text = text.trim_start();
+    let first = tokens(text).into_iter().next().unwrap_or_default();
+    let end = first.len().min(text.len());
+    (&text[..end], text[end..].trim_start())
+}
+
 /// The first word, and what follows it.
 pub(crate) fn split_word(text: &str) -> (&str, &str) {
     let text = text.trim_start();
@@ -498,13 +608,15 @@ fn tuple_from_text(text: &str) -> Result<Vec<Value>, String> {
     let op = op.to_ascii_lowercase();
     let mut tuple = vec![json!(op)];
     let words = |tuple: &mut Vec<Value>, text: &str| {
-        tuple.extend(text.split_whitespace().map(|w| json!(w)));
+        tuple.extend(tokens(text).into_iter().map(|w| json!(w)));
     };
     match op.as_str() {
         // `type 4 text` has a target; `type text` goes to whatever has focus.
         "type" => {
-            let (first, after) = split_word(rest);
-            if !after.is_empty() && (first == "-" || first.parse::<u32>().is_ok()) {
+            let (first, after) = split_target(rest);
+            if !after.is_empty()
+                && (first == "-" || first.parse::<u32>().is_ok() || Find::explicit(first))
+            {
                 tuple.push(json!(first));
                 tuple.push(json!(literal(after)?));
             } else if !rest.is_empty() {
@@ -512,7 +624,7 @@ fn tuple_from_text(text: &str) -> Result<Vec<Value>, String> {
             }
         }
         "set" => {
-            let (first, after) = split_word(rest);
+            let (first, after) = split_target(rest);
             words(&mut tuple, first);
             if !after.is_empty() {
                 tuple.push(json!(literal(after)?));

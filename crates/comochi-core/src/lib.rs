@@ -19,6 +19,7 @@ pub mod behaviour;
 pub mod compact;
 pub mod config;
 pub mod engine;
+pub mod find;
 pub mod memory;
 pub mod model;
 pub mod notify;

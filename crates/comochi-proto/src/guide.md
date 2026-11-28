@@ -12,7 +12,16 @@ and as `mochictl` commands; their output is identical.
    `state` again just to check; it is already in the reply.
 4. `state <w> --since abc` re-reads only what changed. `--q text` finds
    elements; `--at 12` opens one, including rows scrolled out of view.
-5. `look <w>` takes a screenshot. Use it only when text is not enough.
+5. `look <w>` takes a screenshot. Use it only when text is not enough;
+   `look <w> --text` gives the words in it (read on the computer) with `@x,y`
+   points instead, for pictures, canvases and remote screens.
+
+**Acting by name.** When you know what a control is called, skip `state`: a
+target can be a name, `"Save"`, a role and name, `button:Save` or
+`edit:"First name"`, or an automation id, `#btnOk`. Names are looked up when
+the step runs, so `act 1 "click File" "click 'Save as'"` works even though the
+menu item appears only after the first click. If a name fits several
+controls, the reply lists them with refs; if none, it says so.
 
 ## Steps
 

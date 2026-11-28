@@ -86,16 +86,37 @@ impl Engine {
         if steps.len() > MAX_STEPS {
             return Err(format!("at most {MAX_STEPS} steps"));
         }
-        let parsed = steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| Help::parse(s).map_err(|e| format!("step {}: {e}", i + 1)))
-            .collect::<Result<Vec<_>, _>>()?;
         let window = if params["w"].is_null() {
             None
         } else {
             Some(self.window(call, params, Tier::View)?)
         };
+        // Descriptors are looked up in the window as it is now: showing and
+        // telling changes nothing in it.
+        let mut named = false;
+        for s in steps {
+            let _ = Help::parse_with(s, &mut |_: &crate::find::Find| {
+                named = true;
+                Ok(0)
+            });
+        }
+        let lines = match (&window, named) {
+            (Some((number, info)), true) => {
+                self.refresh(&call.session, *number, info.id)?;
+                self.session(&call.session).memory.lines(*number).to_vec()
+            }
+            _ => Vec::new(),
+        };
+        let parsed = steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                Help::parse_with(s, &mut |f: &crate::find::Find| {
+                    crate::find::resolve(&lines, f)
+                })
+                .map_err(|e| format!("step {}: {e}", i + 1))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         if window.is_none() && parsed.iter().any(|h| h.spot().is_some()) {
             return Err("give w, the window these steps are about".into());
         }
@@ -103,7 +124,8 @@ impl Engine {
             let needs_refs = parsed
                 .iter()
                 .any(|h| h.spot().and_then(Spot::reference).is_some());
-            if needs_refs && self.session(&call.session).memory.latest(*number).is_none() {
+            if needs_refs && !named && self.session(&call.session).memory.latest(*number).is_none()
+            {
                 return Err("call state first so refs exist".into());
             }
         }

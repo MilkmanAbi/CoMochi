@@ -115,6 +115,13 @@ impl Memory {
             .map(|s| s.id.as_str())
     }
 
+    /// Every element of the latest read.
+    pub fn lines(&self, window: u64) -> &[Line] {
+        self.windows
+            .get(&window)
+            .map_or(&[][..], |w| w.current.as_slice())
+    }
+
     /// The element currently behind a ref, if it still exists.
     pub fn line(&self, window: u64, r: u32) -> Option<&Line> {
         self.windows.get(&window)?.current.iter().find(|l| l.r == r)

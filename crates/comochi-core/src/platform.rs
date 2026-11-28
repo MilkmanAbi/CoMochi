@@ -227,6 +227,10 @@ pub trait Platform {
     /// A gesture inside a window. Every point must be in that window.
     fn gesture(&mut self, id: WindowId, gesture: &Gesture, rules: InputRules) -> Acted;
     fn capture(&mut self, id: WindowId) -> Result<Shot, String>;
+    /// Lines of text in a capture, with boxes in its pixels (OCR).
+    fn read_text(&mut self, _shot: &Shot) -> Result<Vec<(String, Rect)>, String> {
+        Err("unsupported: reading text from pixels is not available here".into())
+    }
     /// Starts a program (already checked to be a plain program) without asking
     /// for focus.
     fn launch(&mut self, program: &str) -> Result<(), String>;

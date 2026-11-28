@@ -183,6 +183,12 @@ impl Platform for WindowsPlatform {
     fn capture(&mut self, id: WindowId) -> Result<Shot, String> {
         capture::window(win::handle(id))
     }
+    fn read_text(
+        &mut self,
+        shot: &Shot,
+    ) -> Result<Vec<(String, comochi_core::model::Rect)>, String> {
+        crate::ocr::read(shot)
+    }
     fn launch(&mut self, program: &str) -> Result<(), String> {
         win::launch(program)
     }

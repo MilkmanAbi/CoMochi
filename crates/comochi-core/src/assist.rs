@@ -3,8 +3,12 @@
 //! or arrays like `["arrow", 5, "Click here"]`.
 
 use crate::present::{Chime, Colours};
-use crate::steps::{literal, place, split_word, whole, At};
+use crate::steps::{
+    literal, no_descriptors, place_with, ref_of, split_target, split_word, tokens, whole, At,
+    Resolve,
+};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 
 /// Longest one call waits for the person's click; within client timeouts, and
 /// short enough not to hold up other callers. Waiting longer is another call.
@@ -68,26 +72,33 @@ pub enum Help {
     },
 }
 
-fn spot(value: Option<&Value>) -> Option<Result<Spot, String>> {
+fn spot(value: Option<&Value>, resolve: &RefCell<Resolve<'_>>) -> Option<Result<Spot, String>> {
     match value? {
         Value::String(s) if matches!(s.trim(), "w" | "window") => Some(Ok(Spot::Window)),
-        other => place(Some(other)).map(|r| r.map(Spot::At)),
+        other => place_with(Some(other), resolve).map(|r| r.map(Spot::At)),
     }
 }
 
 impl Help {
     pub fn parse(value: &Value) -> Result<Help, String> {
+        Help::parse_with(value, &mut no_descriptors)
+    }
+
+    /// Parses a step, turning descriptors into refs with `resolve`.
+    pub fn parse_with(value: &Value, resolve: Resolve<'_>) -> Result<Help, String> {
+        let resolve = RefCell::new(resolve);
         match value {
-            Value::String(text) => Help::from_tuple(&tuple_from_text(text)?),
-            Value::Array(list) => Help::from_tuple(list),
+            Value::String(text) => Help::from_tuple(&tuple_from_text(text)?, &resolve),
+            Value::Array(list) => Help::from_tuple(list, &resolve),
             _ => Err("each step is a string like \"arrow 5 'Click here'\" or an array".into()),
         }
     }
 
-    fn from_tuple(list: &[Value]) -> Result<Help, String> {
+    fn from_tuple(list: &[Value], resolve: &RefCell<Resolve<'_>>) -> Result<Help, String> {
         let op = list.first().and_then(Value::as_str).ok_or("missing op")?;
         let arg = |i: usize| list.get(i).filter(|v| !v.is_null());
-        let target = |i: usize| spot(arg(i)).unwrap_or_else(|| Err(format!("{op} needs a target")));
+        let target =
+            |i: usize| spot(arg(i), resolve).unwrap_or_else(|| Err(format!("{op} needs a target")));
         let text = |i: usize| match arg(i) {
             Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
             Some(Value::Number(n)) => Ok(n.to_string()),
@@ -127,19 +138,17 @@ impl Help {
                     .and_then(crate::steps::real)
                     .ok_or("zoom needs a level such as 2, or 1 for normal")?
                     .clamp(1.0, MAX_ZOOM),
-                spot: spot(arg(2)).transpose()?,
+                spot: spot(arg(2), resolve).transpose()?,
             },
             "colors" | "colours" => Help::Colours(
                 Colours::parse(&text(1)?)
                     .ok_or("colors is normal, invert, grayscale or contrast")?,
             ),
             "speak" => Help::Speak(text(1)?),
-            "read" => Help::Read(
-                arg(1)
-                    .and_then(whole)
-                    .and_then(|r| u32::try_from(r).ok())
-                    .ok_or("read needs a ref")?,
-            ),
+            "read" => Help::Read(ref_of(
+                arg(1).ok_or("read needs a ref or a name")?,
+                resolve,
+            )?),
             "beep" => Help::Beep(match arg(1) {
                 None => Chime::Info,
                 Some(_) => {
@@ -210,7 +219,7 @@ fn tuple_from_text(text: &str) -> Result<Vec<Value>, String> {
             }
         }
         "highlight" | "arrow" | "spotlight" | "label" => {
-            let (first, after) = split_word(rest);
+            let (first, after) = split_target(rest);
             if !first.is_empty() {
                 tuple.push(json!(first));
             }
@@ -223,7 +232,7 @@ fn tuple_from_text(text: &str) -> Result<Vec<Value>, String> {
                 tuple.push(json!(literal(after)?));
             }
         }
-        _ => tuple.extend(rest.split_whitespace().map(|w| json!(w))),
+        _ => tuple.extend(tokens(rest).into_iter().map(|w| json!(w))),
     }
     Ok(tuple)
 }

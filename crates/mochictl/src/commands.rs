@@ -82,6 +82,9 @@ pub enum Command {
         /// Label elements with their refs
         #[arg(long)]
         marks: bool,
+        /// The text in the picture (read on this computer) instead of the picture
+        #[arg(long)]
+        text: bool,
         /// Save here
         #[arg(long)]
         out: Option<PathBuf>,
@@ -291,6 +294,7 @@ impl Command {
                 at,
                 size,
                 marks,
+                text,
                 out: _,
             } => plan(
                 method::LOOK,
@@ -299,6 +303,7 @@ impl Command {
                     ("at", at.map(Value::from)),
                     ("size", size.clone().map(Value::from)),
                     ("marks", on(*marks)),
+                    ("text", on(*text)),
                 ]),
             ),
             Command::Act {

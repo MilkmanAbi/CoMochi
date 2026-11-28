@@ -13,6 +13,9 @@ use base64::Engine as _;
 use comochi_proto::Content;
 use serde_json::Value;
 
+/// Most lines of text one `look --text` sends.
+const MAX_TEXT_LINES: usize = 150;
+
 fn header(number: u64, info: &WindowInfo) -> String {
     let minimized = if info.minimized { " min" } else { "" };
     format!(
@@ -129,6 +132,9 @@ impl Engine {
             },
             None => None,
         };
+        if super::flag(&params["text"]).unwrap_or(false) {
+            return self.read_text(call, number, info.id, crop);
+        }
         let marked: Vec<(u32, Rect)> = if marks {
             // Only refs the caller has actually been shown mean anything.
             let memory = &self.session(&call.session).memory;
@@ -167,5 +173,53 @@ impl Engine {
                 },
             ],
         })
+    }
+    /// `look` with `text`: the words in the picture, read on the computer,
+    /// with points to act on them, instead of the picture itself.
+    fn read_text(
+        &mut self,
+        call: &Call,
+        number: u64,
+        window: WindowId,
+        crop: Option<Rect>,
+    ) -> Result<Reply, String> {
+        let shot = self.platform.capture(window)?;
+        let origin = shot.origin;
+        let mut lines = self.platform.read_text(&shot)?;
+        // Reading order: rows, then left to right.
+        lines.sort_by_key(|(_, r)| (r.y / 12, r.x));
+        let inside = |r: &Rect| {
+            crop.is_none_or(|c| {
+                let (x, y) = (r.x + origin.0 + r.w / 2, r.y + origin.1 + r.h / 2);
+                x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h
+            })
+        };
+        let mut text = format!(
+            "w{number} text read from pixels (may contain mistakes); @x,y works in act and assist"
+        );
+        let mut shown = 0;
+        for (line, r) in lines.iter().filter(|(_, r)| inside(r)) {
+            if shown == MAX_TEXT_LINES {
+                text.push_str("\n...more; use at to read part of the window");
+                break;
+            }
+            text.push_str(&format!(
+                "\n\"{}\" @{},{}",
+                clean(line, 160),
+                r.x + r.w / 2,
+                r.y + r.h / 2
+            ));
+            shown += 1;
+        }
+        if shown == 0 {
+            text.push_str("\nno text found");
+        }
+        // Points are window pixels, one to one.
+        self.session(&call.session)
+            .views
+            .entry(number)
+            .or_default()
+            .picture = Some((origin, 1.0));
+        Ok(Reply::text(text))
     }
 }
