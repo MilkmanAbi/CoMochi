@@ -17,6 +17,9 @@ const UAC_NOTICE: &str = "Windows is asking for permission (User Account Control
 can answer it. If it is for something you asked your assistant to do, choose Yes; if you are \
 not sure why it appeared, choose No.";
 const ASK_NOWHERE: &str = "question: the user pressed \"what's this?\" but not over a window";
+const ASK_OFF_LIMITS: &str =
+    "question: the user pressed \"what's this?\" over a window you may not \
+read; tell them you cannot see that one";
 const UAC_ELSEWHERE: &str = "Windows is asking for permission on your assistant's own desktop. \
 Open the CoMochi viewer from the tray to answer it.";
 /// How long an agent's note about a coming permission prompt counts.
@@ -71,7 +74,8 @@ impl Engine {
 
     /// A "what's this?" from the person, for an agent's reply: the control
     /// under the pointer when they pressed the key.
-    pub(super) fn question_for(&mut self, session: &str, method: &str) -> Option<String> {
+    pub(super) fn question_for(&mut self, call: &Call, method: &str) -> Option<String> {
+        let session = call.session.as_str();
         let now = Instant::now();
         self.asked
             .extend(self.presenter.questions().into_iter().map(|p| (p, now)));
@@ -88,6 +92,15 @@ impl Engine {
         let Some(window) = self.platform.window_at(at) else {
             return Some(ASK_NOWHERE.into());
         };
+        // Only what this agent may read: nothing of an off-limits window, not
+        // even its number.
+        let info = self.platform.window(window)?;
+        if self
+            .allow(call, &info.app, info.pid, crate::policy::Tier::View)
+            .is_err()
+        {
+            return Some(ASK_OFF_LIMITS.into());
+        }
         let number = self.windows.number(window);
         let title = self
             .platform

@@ -77,6 +77,8 @@ Ctrl+Alt+H asks the agent about whatever is under the pointer. A notification
 says the question was passed on; the next agent to call CoMochi gets the
 control in its reply and is asked to explain it in plain words, for example
 with `explain`. With no agent working, the question waits up to ten minutes.
+An agent is only told about windows it is allowed to read; over any other
+window it learns only that the person asked about something it cannot see.
 
 ## guide
 
@@ -113,6 +115,9 @@ which one it is. When they leave the window and come back, the step is shown
 and said again; after 30 s without progress it is said once more. The marks
 follow the control if the window moves or scrolls. Ctrl+Alt+Space ends the
 guide, and so does the agent going away. One guide runs at a time.
+
+Not yet: the panel never takes focus, so its buttons can be pressed with the
+mouse, by touch, or by a screen reader, but not with the keyboard alone.
 
 `guide` with `id` and `wait` (up to 20 s) returns as soon as there is news:
 the next step, "I'm lost", the end, or a stop.

@@ -733,24 +733,35 @@ fn run(orders: Receiver<Order>, identity: Identity, icon: PathBuf) {
     if let Err(e) = &cookie {
         eprintln!("comochi: buttons on notifications will not answer: {e}");
     }
-    let shortcut = unsafe {
-        RegisterHotKey(
-            None,
-            HOTKEY,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            u32::from(VK_SPACE.0),
-        )
+    // The shortcuts belong to the everyday daemon: a test daemon holding
+    // them would leave the real one without its stop key.
+    let shortcuts = !identity.temporary;
+    let shortcut = if !shortcuts {
+        Ok(())
+    } else {
+        unsafe {
+            RegisterHotKey(
+                None,
+                HOTKEY,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                u32::from(VK_SPACE.0),
+            )
+        }
     };
     if let Err(e) = shortcut {
         eprintln!("comochi: {SHORTCUT} is taken by another program: {e}");
     }
-    let ask = unsafe {
-        RegisterHotKey(
-            None,
-            ASK_KEY,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            u32::from(b'H'),
-        )
+    let ask = if !shortcuts {
+        Ok(())
+    } else {
+        unsafe {
+            RegisterHotKey(
+                None,
+                ASK_KEY,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                u32::from(b'H'),
+            )
+        }
     };
     if let Err(e) = ask {
         eprintln!("comochi: {ASK_SHORTCUT} is taken by another program: {e}");

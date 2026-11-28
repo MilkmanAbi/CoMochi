@@ -221,17 +221,11 @@ impl Engine {
 
     pub fn handle(&mut self, request: &Request) -> Response {
         match self.dispatch(request) {
-            Ok(Dispatched::Local(mut reply)) => {
-                // The person's "what's this?" reaches the next agent to call.
-                if let Some(question) = self.question_for(&request.session, &request.method) {
-                    reply.content.push(Content::text(question));
-                }
-                Response {
-                    id: request.id,
-                    ok: reply.ok,
-                    content: reply.content,
-                }
-            }
+            Ok(Dispatched::Local(reply)) => Response {
+                id: request.id,
+                ok: reply.ok,
+                content: reply.content,
+            },
             Ok(Dispatched::Forwarded(response)) => Response {
                 id: request.id,
                 ..response
@@ -357,6 +351,11 @@ impl Engine {
             method::DESKTOP => self.desktop(&call, params),
             other => Err(format!("unknown method {other}")),
         }?;
+        // The person's "what's this?" reaches the next agent to call.
+        let mut reply = reply;
+        if let Some(question) = self.question_for(&call, method) {
+            reply.content.push(Content::text(question));
+        }
         Ok(Dispatched::Local(reply))
     }
 

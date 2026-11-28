@@ -224,6 +224,9 @@ impl Platform for Screen {
         self.info(id)
     }
     fn window_at(&mut self, (x, y): Point) -> Option<WindowId> {
+        if (x, y) == (1000, 1000) {
+            return Some(30);
+        }
         (x >= 0 && y >= 0 && x < 400 && y < 300).then_some(FORM)
     }
     fn read(&mut self, _: WindowId) -> Result<Reading, String> {
@@ -1462,4 +1465,12 @@ fn what_is_this_reaches_the_next_agent_call() {
     );
     // Once only.
     assert!(!rig.ok("apps", json!({})).contains("what's this?"));
+    // Over an off-limits window: nothing of it, not even its number.
+    rig.world.borrow_mut().asked.push((1000, 1000));
+    let reply = rig.ok("apps", json!({}));
+    assert!(reply.contains("over a window you may not read"), "{reply}");
+    assert!(
+        !reply.contains("secret") && !reply.contains("w3"),
+        "{reply}"
+    );
 }
