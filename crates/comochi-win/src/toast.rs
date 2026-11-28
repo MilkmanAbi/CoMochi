@@ -309,7 +309,8 @@ fn register(identity: &Identity, icon: &Path) -> Result<(), String> {
     );
     if identity.temporary {
         // Only a running daemon answers; Windows must never start one for a
-        // test's folder.
+        // test's folder. The owner lets a later daemon tidy up after a crash.
+        set(app, Some("CoMochiOwner"), &std::process::id().to_string());
         return Ok(());
     }
     // When a button is pressed while no daemon runs, Windows starts one.
@@ -318,6 +319,81 @@ fn register(identity: &Identity, icon: &Path) -> Result<(), String> {
         .ok_or("could not register CoMochi's notifications")?;
     set(server, None, &format!("\"{}\"", exe.display()));
     Ok(())
+}
+
+/// Removes temporary registrations whose daemon is gone.
+fn sweep() {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, KEY_READ, RRF_RT_REG_SZ,
+    };
+    let root = HSTRING::from("Software\\Classes\\AppUserModelId");
+    let mut key = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &root, None, KEY_READ, &mut key) }.is_err() {
+        return;
+    }
+    let mut names = Vec::new();
+    for i in 0.. {
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        let found = unsafe {
+            RegEnumKeyExW(
+                key,
+                i,
+                Some(windows::core::PWSTR(name.as_mut_ptr())),
+                &mut length,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if found.is_err() {
+            break;
+        }
+        names.push(String::from_utf16_lossy(&name[..length as usize]));
+    }
+    let value = |sub: &str, name: &str| -> Option<String> {
+        let mut text = [0u16; 128];
+        let mut size = (text.len() * 2) as u32;
+        unsafe {
+            RegGetValueW(
+                key,
+                &HSTRING::from(sub),
+                &HSTRING::from(name),
+                RRF_RT_REG_SZ,
+                None,
+                Some(text.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        }
+        .ok()
+        .ok()?;
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        Some(String::from_utf16_lossy(&text[..end]))
+    };
+    for name in names.iter().filter(|n| n.starts_with("CoMochi.")) {
+        // Without an owner it predates owners, so it is stale too.
+        let owner = value(name, "CoMochiOwner").and_then(|p| p.parse::<u32>().ok());
+        let alive = owner.is_some_and(|owner| {
+            crate::process::exe_name(owner).is_some_and(|e| e.eq_ignore_ascii_case("mochid.exe"))
+        });
+        if alive {
+            continue;
+        }
+        let class = value(name, "CustomActivator").unwrap_or_default();
+        unsafe {
+            let _ = RegDeleteTreeW(key, &HSTRING::from(name.as_str()));
+            if class.starts_with('{') {
+                let _ = RegDeleteTreeW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(format!("Software\\Classes\\CLSID\\{class}")),
+                );
+            }
+        }
+    }
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
 }
 
 fn unregister(identity: &Identity) {
@@ -627,6 +703,7 @@ fn run(orders: Receiver<Order>, identity: Identity, icon: PathBuf) {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     write_icon(&icon);
+    sweep();
     if let Err(e) = register(&identity, &icon) {
         eprintln!("comochi: {e}");
     }
