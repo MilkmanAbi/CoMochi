@@ -258,6 +258,10 @@ impl Engine {
                 let since = Instant::now();
                 let limit = Duration::from_secs(*seconds);
                 while !self.presenter.clicked_inside(rect, since) {
+                    self.collect_replies();
+                    if self.stopped {
+                        return Err(super::control::STOPPED.into());
+                    }
                     if since.elapsed() >= limit {
                         return Err(format!(
                             "waiting: no click there after {seconds} s; send the same step again \

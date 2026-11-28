@@ -89,13 +89,18 @@ answer are taken down when their agent goes away.
 ### Permission prompts
 
 When a task needs administrator rights, such as installing a program, Windows
-asks the person (User Account Control). That is normal. CoMochi shows a
-notification while the prompt is open and refuses to act until it is
-answered; the agent is told to wait. An agent that is about to cause a prompt
-should first send `notify` `attention` saying what it is for: CoMochi repeats
-that with the prompt ("Your assistant said: ..."), so the person knows to
-choose Yes. If the prompt is on the separate desktop, the notification says to
-answer it in the CoMochi viewer.
+asks the person (User Account Control). That is normal. While the prompt is
+open CoMochi refuses to act, and the agent is told to wait for the answer.
+
+By default Windows dims the screen and shows only the prompt, so nothing else,
+CoMochi's notifications included, can be seen until it is answered. That is
+why an agent about to cause a prompt should first send `notify` `attention`
+saying what it is for ("Windows will ask for permission to install Paint.NET;
+that is expected"): the person reads it before the screen dims. CoMochi also
+shows a notification for the prompt, repeating the agent's reason; it is seen
+where Windows is set to show prompts on the ordinary desktop, and stays in the
+notification centre. If the prompt is on the separate desktop, the
+notification says to answer it in the CoMochi viewer.
 
 ### How it is set up
 

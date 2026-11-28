@@ -68,6 +68,9 @@ impl Home {
         let dir = std::env::temp_dir().join(format!("comochi-e2e-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // Tests do not ring on the person's computer.
+        let mut config = config;
+        config["notify"] = json!({"sound": false});
         std::fs::write(dir.join("config.json"), config.to_string()).unwrap();
         Home(dir)
     }
@@ -806,6 +809,10 @@ fn notices_reach_the_person_and_their_answers_come_back() {
         .spawn()
         .unwrap();
     std::thread::sleep(Duration::from_millis(500));
+    // Tapping the message itself answers nothing (the answer below would
+    // otherwise be "closed"); the question comes back to be answered.
+    press(&home, "id=2&do=open");
+    std::thread::sleep(Duration::from_millis(300));
     press(&home, "id=2&do=answer&n=0");
     let answer = asking.wait_with_output().unwrap();
     let answer = String::from_utf8_lossy(&answer.stdout);

@@ -102,6 +102,8 @@ fn same(a: &Path, b: &Path) -> bool {
 enum Order {
     Show(Notice),
     Dismiss(u64),
+    /// The person tapped the message, not a button, of one that waits.
+    Reopen(u64),
 }
 
 struct Shared {
@@ -113,11 +115,29 @@ static SHARED: OnceLock<Shared> = OnceLock::new();
 static REPLIES: Mutex<Vec<(u64, Reply)>> = Mutex::new(Vec::new());
 /// What each shown notification's buttons mean, by id: the options of a question.
 static OPTIONS: Mutex<Option<HashMap<u64, Vec<String>>>> = Mutex::new(None);
+/// Notifications up that wait for something; taken down when the daemon
+/// stops, as nobody would act on them. Others stay in the notification centre.
+static WAITING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 fn push(id: u64, reply: Reply) {
+    if let Ok(mut waiting) = WAITING.lock() {
+        waiting.retain(|w| *w != id);
+    }
     if let Ok(mut replies) = REPLIES.lock() {
         replies.push((id, reply));
     }
+}
+
+/// Ids start again at 1 in each run; tags must not, or a new notification
+/// would replace an old one in the notification centre.
+fn tag(id: u64) -> HSTRING {
+    static RUN: OnceLock<u32> = OnceLock::new();
+    let run = RUN.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_micros() as u32)
+    });
+    HSTRING::from(format!("{run:08x}-{id}"))
 }
 
 /// Registers CoMochi with Windows for this data folder and starts the
@@ -198,17 +218,38 @@ pub fn quiet() -> Option<&'static str> {
 
 /// Removes this daemon's registration, if it was only for its run.
 pub fn stop() {
-    if let Some(shared) = SHARED.get() {
-        if let Ok(history) = ToastNotificationManager::History() {
-            let _ = history.RemoveGroupWithId(
-                &HSTRING::from(GROUP),
-                &HSTRING::from(shared.identity.app.as_str()),
-            );
-        }
+    let Some(shared) = SHARED.get() else {
+        return;
+    };
+    let app = HSTRING::from(shared.identity.app.as_str());
+    let group = HSTRING::from(GROUP);
+    if let Ok(history) = ToastNotificationManager::History() {
         if shared.identity.temporary {
-            unregister(&shared.identity);
+            let _ = history.RemoveGroupWithId(&group, &app);
+        } else {
+            let waiting = WAITING.lock().map(|w| w.clone()).unwrap_or_default();
+            for id in waiting {
+                let _ = history.RemoveGroupedTagWithId(&tag(id), &group, &app);
+            }
         }
     }
+    if shared.identity.temporary {
+        unregister(&shared.identity);
+    }
+}
+
+/// Takes down notifications with buttons left by a daemon that did not stop
+/// cleanly: their answers would reach nobody.
+fn clear_leftovers(app: &HSTRING) -> windows::core::Result<()> {
+    let history = ToastNotificationManager::History()?;
+    let old = history.GetHistoryWithId(app)?;
+    for i in 0..old.Size()? {
+        let toast = old.GetAt(i)?;
+        if toast.Content()?.GetXml()?.to_string().contains("<actions") {
+            history.RemoveGroupedTagWithId(&toast.Tag()?, &toast.Group()?, app)?;
+        }
+    }
+    Ok(())
 }
 
 // ---- Registration -------------------------------------------------------------
@@ -342,6 +383,8 @@ impl INotificationActivationCallback_Impl for Activator_Impl {
         let arguments = unsafe { arguments.to_string() }.unwrap_or_default();
         if let Some((id, reply)) = parse_arguments(&arguments) {
             push(id, reply);
+        } else if let Some(id) = opened(&arguments) {
+            let _ = send(Order::Reopen(id));
         }
         Ok(())
     }
@@ -371,6 +414,20 @@ impl IClassFactory_Impl for Factory_Impl {
     fn LockServer(&self, _lock: BOOL) -> windows::core::Result<()> {
         Ok(())
     }
+}
+
+/// The id of a notification whose message, not a button, was tapped.
+fn opened(arguments: &str) -> Option<u64> {
+    let mut id = None;
+    let mut open = false;
+    for pair in arguments.split('&') {
+        match pair.split_once('=') {
+            Some(("id", v)) => id = v.parse::<u64>().ok(),
+            Some(("do", "open")) => open = true,
+            _ => {}
+        }
+    }
+    id.filter(|_| open)
 }
 
 /// `id=3&do=answer&n=1` into what the person did. Pressing the notification
@@ -498,7 +555,7 @@ fn data(notice: &Notice, sequence: u32) -> windows::core::Result<NotificationDat
 struct Shown {
     /// Kept, so its Dismissed handler stays connected.
     _toast: ToastNotification,
-    kind: Kind,
+    notice: Notice,
 }
 
 fn display(
@@ -509,7 +566,7 @@ fn display(
 ) -> windows::core::Result<()> {
     let app = HSTRING::from(identity.app.as_str());
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&app)?;
-    let tag = HSTRING::from(notice.id.to_string());
+    let tag = tag(notice.id);
     let group = HSTRING::from(GROUP);
     if let Ok(mut options) = OPTIONS.lock() {
         options
@@ -521,7 +578,7 @@ fn display(
     if notice.kind == Kind::Progress
         && shown
             .get(&notice.id)
-            .is_some_and(|s| s.kind == Kind::Progress)
+            .is_some_and(|s| s.notice.kind == Kind::Progress)
     {
         let result = notifier.UpdateWithTagAndGroup(&data(notice, *sequence)?, &tag, &group)?;
         if result == NotificationUpdateResult::Succeeded {
@@ -548,11 +605,18 @@ fn display(
         },
     ))?;
     notifier.Show(&toast)?;
+    if kind.stays() {
+        if let Ok(mut waiting) = WAITING.lock() {
+            if !waiting.contains(&id) {
+                waiting.push(id);
+            }
+        }
+    }
     shown.insert(
         id,
         Shown {
             _toast: toast,
-            kind,
+            notice: notice.clone(),
         },
     );
     Ok(())
@@ -590,6 +654,9 @@ fn run(orders: Receiver<Order>, identity: Identity, icon: PathBuf) {
         eprintln!("comochi: {SHORTCUT} is taken by another program: {e}");
     }
     let app = HSTRING::from(identity.app.as_str());
+    if let Err(e) = clear_leftovers(&app) {
+        eprintln!("comochi: could not tidy old notifications: {}", e.message());
+    }
     let group = HSTRING::from(GROUP);
     let mut shown: HashMap<u64, Shown> = HashMap::new();
     let mut sequence = 0;
@@ -602,12 +669,25 @@ fn run(orders: Receiver<Order>, identity: Identity, icon: PathBuf) {
             }
             Ok(Order::Dismiss(id)) => {
                 shown.remove(&id);
+                if let Ok(mut waiting) = WAITING.lock() {
+                    waiting.retain(|w| *w != id);
+                }
                 if let Ok(history) = ToastNotificationManager::History() {
-                    let _ = history.RemoveGroupedTagWithId(
-                        &HSTRING::from(id.to_string()),
-                        &group,
-                        &app,
-                    );
+                    let _ = history.RemoveGroupedTagWithId(&tag(id), &group, &app);
+                }
+            }
+            Ok(Order::Reopen(id)) => {
+                // Tapping a question takes it away without an answer: bring
+                // it back, so its buttons are there to press.
+                let again = shown.get(&id).map(|s| s.notice.clone()).filter(|n| {
+                    matches!(n.kind, Kind::Ask | Kind::Stuck | Kind::Attention)
+                        && WAITING.lock().is_ok_and(|w| w.contains(&n.id))
+                });
+                if let Some(mut notice) = again {
+                    notice.sound = false;
+                    if let Err(e) = display(&notice, &identity, &mut shown, &mut sequence) {
+                        eprintln!("comochi: could not show a notification: {}", e.message());
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -713,6 +793,8 @@ mod tests {
         assert_eq!(parse_arguments("id=9&do=open"), None);
         assert_eq!(parse_arguments("id=9&do=answer&n=7"), None);
         assert_eq!(parse_arguments("nonsense"), None);
+        assert_eq!(opened("id=9&do=open"), Some(9));
+        assert_eq!(opened("id=9&do=stop"), None);
     }
 
     #[test]

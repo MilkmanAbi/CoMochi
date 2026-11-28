@@ -41,6 +41,7 @@ struct World {
     running: HashSet<u32>,
     clicks: Vec<(i32, i32)>,
     replies: Vec<(u64, Reply)>,
+    stop_by_key: bool,
     shown: u64,
     uac: bool,
 }
@@ -66,6 +67,7 @@ impl Default for World {
             running: HashSet::from([777]),
             clicks: Vec::new(),
             replies: Vec::new(),
+            stop_by_key: false,
             shown: 0,
             uac: false,
         }
@@ -105,6 +107,10 @@ fn acted(world: &Shared, what: String, rules: InputRules) -> Acted {
     let mut w = world.borrow_mut();
     let kind = if rules.real_input { "real" } else { "quiet" };
     w.log.push(format!("{what} {kind}"));
+    // The person presses the stop shortcut during this action.
+    if std::mem::take(&mut w.stop_by_key) {
+        w.replies.push((0, Reply::Stop));
+    }
     if std::mem::take(&mut w.stop_during_next) {
         w.stop = true;
     }
@@ -1206,6 +1212,25 @@ fn stop_on_a_card_and_windows_permission_prompts_hold_the_agent() {
             .any(|l| l.contains("Your assistant said: Installing Paint.NET")),
         "{log:?}"
     );
+}
+
+#[test]
+fn the_stop_shortcut_ends_a_batch_already_running() {
+    let mut rig = Rig::new("notify-midway", allow());
+    rig.read_form();
+    rig.world.borrow_mut().stop_by_key = true;
+    let text = rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["click 2", "click 2", "click 2"], "obs": "none"}),
+        "stopped",
+    );
+    assert!(text.starts_with("fail 2/3"), "{text}");
+    let actions = rig
+        .log()
+        .iter()
+        .filter(|l| l.ends_with(" quiet") || l.ends_with(" real"))
+        .count();
+    assert_eq!(actions, 1, "only the first step ran");
 }
 
 #[test]

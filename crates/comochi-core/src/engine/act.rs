@@ -63,6 +63,11 @@ impl Engine {
 
     /// Whether the person has stepped in since the batch began.
     fn interrupted(&mut self, batch: &Batch<'_>) -> Option<String> {
+        // Stop on a notification, or the stop shortcut, counts between steps.
+        self.collect_replies();
+        if self.stopped {
+            return Some(super::control::STOPPED.into());
+        }
         if let Some(control) = &batch.control {
             if control.stop_requested() {
                 self.stopped = true;
@@ -658,6 +663,9 @@ impl Engine {
             }
             if batch.control.as_ref().is_some_and(|c| c.stop_requested()) {
                 self.stopped = true;
+            }
+            self.collect_replies();
+            if self.stopped {
                 return Err(Refusal::new("stopped", super::control::STOPPED));
             }
             if start.elapsed() >= limit || left.is_zero() {
