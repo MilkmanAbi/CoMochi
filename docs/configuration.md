@@ -27,6 +27,7 @@ Optional. All keys are optional.
 | `lock_mode` | `true`, `false` | Agents may not change the mode |
 | `power_settings` | `ask` (default), `allow` | Ask before changing power-plan settings |
 | `audit` | `true`, `false` | Keep the action log |
+| `notify` | `{"sound": true, "speak": false}` | Chime with each card; read each aloud |
 
 It is read on every call, so a change, such as a new lock, applies at once. A file
 that cannot be understood, including a misspelled key, stops all calls except

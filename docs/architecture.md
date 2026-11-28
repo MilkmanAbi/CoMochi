@@ -13,8 +13,8 @@ you ──── tray ──> comochi-desktop ┘                 │
 | Crate | Responsibility | May depend on |
 |---|---|---|
 | `comochi-proto` | The API: messages, method names, modes, tool definitions, agent guide | nothing of ours |
-| `comochi-core` | The engine: UI text model, refs and deltas, steps, modes, policy, approvals, keep-awake rules, pictures. No OS code | proto |
-| `comochi-win` | Windows: windows, accessibility, input, focus, notices, dialogs, power, child sessions | core, proto |
+| `comochi-core` | The engine: UI text model, refs and deltas, steps, modes, policy, approvals, keep-awake rules, pictures, assist steps, notices. No OS code | proto |
+| `comochi-win` | Windows: windows, accessibility, input and touch, focus, overlays, cards, zoom, speech, dialogs, power, child sessions | core, proto |
 | `comochi-ipc` | The pipe and starting the daemon | proto |
 | `comochi-mcp` | MCP protocol translation | proto |
 | `mochid` | The daemon and the separate desktop's management | core, win, ipc, proto |
@@ -23,8 +23,9 @@ you ──── tray ──> comochi-desktop ┘                 │
 | `comochi-testapp` | The window the tests drive | nothing of ours |
 
 The engine reaches the operating system only through the traits in
-`comochi-core/src/platform.rs` (windows and input), `awake.rs` (power) and
-`separate.rs` (the separate desktop). Another platform implements those.
+`comochi-core/src/platform.rs` (windows and input), `present.rs` (showing and
+telling the person), `awake.rs` (power) and `separate.rs` (the separate
+desktop). Another platform implements those.
 
 ## A call
 
@@ -92,6 +93,25 @@ Calls are carried out one at a time. In separate mode, `apps`, `state`, `look` a
   a value the person changed.
 - **Why:** a lid left on "do nothing" can overheat a laptop in a bag.
 - **Rejected:** restoring only on clean exit.
+
+### Helping is separate from doing
+
+- **Decision:** `assist` and `notify` are their own tools, with a `Presenter`
+  backend apart from the `Platform` that drives apps.
+- **Why:** showing and telling never touches an app, so it is allowed in every
+  mode and needs no approval for the app; the rules stay simple.
+- **Rejected:** overlay steps inside `act` (they would be refused in background
+  mode and mixed into the audit of actions).
+- **Safety:** cards and captions name CoMochi and carry no links; see
+  [assist.md](assist.md).
+
+### Cards are real windows
+
+- **Decision:** message cards are ordinary windows with ordinary buttons.
+- **Why:** screen readers, the keyboard and one click all work on them.
+- **Rejected:** Windows toast notifications (an unpackaged program needs an
+  installed Start-menu shortcut for them); drawn-only cards (invisible to
+  screen readers).
 
 ### Text first, pictures on request
 

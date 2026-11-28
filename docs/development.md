@@ -38,6 +38,9 @@ and a full separate desktop. Check those by hand after changing them.
 |---|---|
 | Add or change a call | `comochi-proto` (method, tool definition, guide), then `comochi-core/src/engine`, then `mochictl/src/commands.rs` |
 | Add a step | `comochi-core/src/steps.rs`, then `engine/act.rs` |
+| Add an assist step | `comochi-core/src/assist.rs`, then `engine/assist.rs` |
+| Change how marks look | `comochi-win/src/overlay/draw.rs` |
+| Change cards | `comochi-win/src/notice.rs` |
 | Change what a mode does | `comochi-core/src/behaviour.rs` |
 | Change which apps are off limits | `comochi-core/src/policy.rs` |
 | Support another toolkit | `comochi-win/src/act` and `uia.rs` |
@@ -50,6 +53,7 @@ Tool definitions and the guide cost every agent tokens; a test limits the size.
 ```
 cargo run -p comochi-win --example focus_probe -- target\debug\comochi-testapp.exe
 cargo run -p comochi-win --example uia_timing -- target\debug\comochi-testapp.exe
+cargo run -p comochi-win --example card_probe -- card.bmp [screen]
 comochi-desktop viewer --check
 ```
 

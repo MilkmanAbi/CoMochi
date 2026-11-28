@@ -1,7 +1,9 @@
 # CoMochi
 
 Let an AI agent use the apps on your Windows PC, in a way that fits how you want
-to share the machine, and without burning tokens on screenshots.
+to share the machine, and without burning tokens on screenshots. It is built
+especially to help people who find computers hard: the agent can show and tell,
+not only click.
 
 - Works with any agent: as an **MCP server**, or as a **command line** for agents
   that can only run commands. Both are the same calls with the same replies.
@@ -9,6 +11,14 @@ to share the machine, and without burning tokens on screenshots.
   or a separate desktop of the agent's own.
 - Windows are read as **short text**, re-reads send only **what changed**, and
   actions run in batches. Pictures only when asked for.
+- **Helps a person** (`assist`): arrows, highlights and spotlights with large
+  captions, screen zoom, colour filters, speech, and "wait until they click it"
+  for guided steps.
+- **Talks to the person** (`notify`): progress, questions with buttons, "I need
+  your help", "only you can do this". Stop on a card stops the agent.
+- **Full input**: clicks, typing, keys, Tab navigation, the wheel anywhere,
+  drags, hovering, and finger gestures (tap, hold, swipe, pinch, rotate) without
+  a touch screen.
 - Can **keep the PC awake** while the agent works, and puts power settings back
   afterwards.
 - A tray icon to see and change what is going on.
@@ -70,10 +80,13 @@ w1 comochi-testapp "comochi-testapp demo" v=rzy>rzz foc=3
 | `state` | Reads a window; only changes, a search, or one element on request |
 | `look` | Picture of one window, optionally with element numbers drawn on it |
 | `act` | Runs steps in order, stops at the first failure, returns what changed |
+| `assist` | Shows and tells the person things without touching apps |
+| `notify` | Message cards, questions and progress for the person |
 | `mode` | Shows or sets how the PC is shared |
 | `awake` | Keeps the PC awake |
 
-The six tool definitions are about 2.6 kB. Full reference: [docs/api.md](docs/api.md).
+The eight tool definitions are about 4 kB. Full reference: [docs/api.md](docs/api.md);
+helping people: [docs/assist.md](docs/assist.md).
 
 ## Modes
 
@@ -118,11 +131,15 @@ to misbehave.
 
 - Tried on classic Win32 controls (the included test app) and on web pages in
   Microsoft Edge. WPF, WinUI and Electron apps are **not yet tested**.
-- There is no drag step, and no scrolling at a pixel position, so maps, drawing
-  surfaces and drag-and-drop are only partly usable.
+- Drags stay inside one window. Gestures that drive the Windows shell
+  (screen-edge swipes, three- and four-finger touchpad gestures, the Windows
+  key) are deliberately not offered.
+- Tab counts are estimates from the accessibility tree; `tab` checks where
+  focus lands and steps on until it arrives.
 - A very large page is read up to 4000 elements and marked `(tree truncated)`.
 - Stopping with Esc, pausing when you touch the machine in hands-off mode, and
-  the tray menu have **not been tried by hand** yet.
+  the tray menu have **not been tried by hand** yet. Speech and chimes have not
+  been listened to, and nothing has yet been tried with Narrator or NVDA running.
 - Background mode is the most restricted: many apps ignore input sent to
   background windows, and CoMochi refuses rather than guess.
 - The separate desktop uses a Windows child session. Windows may ask you to sign

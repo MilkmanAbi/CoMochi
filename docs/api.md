@@ -9,6 +9,8 @@ reply text.
 | `state` | `state` | `mochictl state` |
 | `look` | `look` | `mochictl look` |
 | `act` | `act` | `mochictl act`, `click`, `type`, `set`, `key`, `scroll` |
+| `assist` | `assist` | `mochictl assist` |
+| `notify` | `notify` | `mochictl notify` |
 | `mode` | `mode` | `mochictl mode` |
 | `awake` | `awake` | `mochictl awake` |
 
@@ -31,6 +33,7 @@ Window numbers (`w1`, `w2`, ...) stay the same while the daemon runs.
 | `since` | A version from an earlier reply: send only what changed |
 | `q` | Only elements whose name, value or role contains this, including off-screen ones |
 | `at` | Only this element and what is inside it |
+| `tabs` | List what Tab reaches, in order, with presses from the focus (`+3`, `-1`); estimates |
 | `budget` | Rough token limit, 100 to 8000 (default 1200) |
 
 Lines are `ref role "name" ="value" flags`, indented by nesting. The address of
@@ -69,6 +72,15 @@ choose it); only the latest 20 are kept.
 | `set 4 'value'` | `["set", 4, "value"]` |
 | `key ctrl+s` | `["key", "ctrl+s"]` |
 | `scroll 7 down 2` | `["scroll", 7, "down", 2]` |
+| `scroll @300,200 up 3` | `["scroll", [300, 200], "up", 3]` (the wheel, 5 notches a page) |
+| `drag 3 @400,90 [right]` | `["drag", 3, [400, 90]]` (both ends in the window) |
+| `hover 3 [secs]` | `["hover", 3, 1]` |
+| `tap 3 [count]`, `hold 3 [secs]` | `["tap", 3, 2]`, `["hold", 3, 1.5]` (a finger) |
+| `swipe 3 left [percent] [fingers]` | `["swipe", 3, "left", 40, 1]` (percent of the window) |
+| `pinch 3 out\|in [factor]` | `["pinch", 3, "out", 2]` (out spreads two fingers: zoom in) |
+| `rotate 3 90` | `["rotate", 3, 90]` |
+| `key tab*5` | `["key", "tab*5"]` (up to 50 presses) |
+| `tab 9` | `["tab", 9]` (focus by Tab or Shift+Tab; the reply says how many) |
 | `invoke 5 expand` | `["invoke", 5, "expand"]` (or `invoke`, `toggle`, `select`, `collapse`, `show`, `focus`) |
 | `wait idle 5` | `["wait", "idle", 5]` |
 | `wait text 'Saved' 10` | `["wait", "text", "Saved", 10]` |
@@ -80,6 +92,23 @@ array form (`mochictl act 1 --steps '[["type",4,"a\nb"]]'`, or `--steps @file`).
 
 All steps are checked before any runs. The batch stops at the first failure and
 says which step and why. A batch is cut off after 25 seconds.
+
+## assist
+
+`w` (the window) and `steps`, up to 20. See [assist.md](assist.md).
+
+## notify
+
+| Parameter | Meaning |
+|---|---|
+| `text` | Up to 300 characters. Without it: recent cards and replies |
+| `kind` | `info` (default), `progress`, `done`, `stuck`, `attention`, `ask` |
+| `percent` | For progress |
+| `options` | Buttons for `ask`, 1 to 4 |
+| `id` | Collect the answer to an earlier question |
+
+Replies: `n4 shown`, `n4 answer: Yes`, `n4 the user pressed Stop`,
+`n4 closed by the user`, or `waiting: n4 ...`.
 
 ## mode
 
@@ -125,6 +154,9 @@ The text starts with, or contains, one of these words.
 | `no_picture`, `outside`, `no_area` | A pixel click without a picture or outside the window; nothing to click |
 | `off_screen` | `look` was asked to crop to something out of view |
 | `bad_key`, `bad_value`, `bad_action` | The step names something that does not exist |
+| `not_focusable`, `not_reached` | Tab cannot reach it, or did not within 60 presses |
+| `uac` | A Windows permission prompt is open; only the person can answer it |
+| `conflict` | Windows Magnifier or the Backdrop colour filter already does that |
 | `blocked`, `failed`, `interrupted` | Windows or the app did not accept it |
 | `closed` | The separate desktop is not open |
 
