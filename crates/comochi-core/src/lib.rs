@@ -21,6 +21,7 @@ pub mod config;
 pub mod engine;
 pub mod memory;
 pub mod model;
+pub mod notify;
 pub mod picture;
 pub mod platform;
 pub mod policy;

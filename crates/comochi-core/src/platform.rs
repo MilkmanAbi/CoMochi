@@ -238,4 +238,9 @@ pub trait Platform {
     fn sleep(&mut self, duration: Duration) {
         std::thread::sleep(duration);
     }
+    /// A Windows permission prompt (or the like) is waiting for the person;
+    /// nothing else can be used until it is answered.
+    fn secure_prompt(&mut self) -> bool {
+        false
+    }
 }

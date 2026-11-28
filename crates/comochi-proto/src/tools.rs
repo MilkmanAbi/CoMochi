@@ -59,6 +59,18 @@ pub fn definitions() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false}
         },
         {
+            "name": "notify",
+            "description": "Message the person on screen (with a chime). kind: info, progress (updates in place; percent), done, stuck (you need their help), attention (only they can do it), ask (options; returns their choice, or waiting: retry with id). No text: recent notices and replies. A Stop press works like Esc.",
+            "inputSchema": {"type": "object", "properties": {
+                "text": {"type": "string"},
+                "kind": {"enum": ["info", "progress", "done", "stuck", "attention", "ask"]},
+                "percent": {"type": "integer"},
+                "options": {"type": "array", "items": {"type": "string"}},
+                "id": {"type": "integer"}
+            }},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false}
+        },
+        {
             "name": "mode",
             "description": "Show or set how the PC is shared. takeover (default): use the screen. handsoff: use it, the user will not touch it. background: never take focus or the mouse. separate: your own desktop. close ends the separate desktop. Set it to match what the user asks.",
             "inputSchema": {"type": "object", "properties": {

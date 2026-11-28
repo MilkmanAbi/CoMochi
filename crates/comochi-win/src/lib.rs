@@ -17,6 +17,7 @@
 //! | [`overlay`] | Highlights, arrows and captions drawn over the screen |
 //! | [`magnify`] | Full-screen zoom and colour filters |
 //! | [`speech`], [`sound`] | Speaking to the person, and chimes |
+//! | [`notice`] | Message cards with buttons in the corner of the screen |
 //! | [`presenter`] | Implements the engine's `Presenter` from the three above |
 //! | [`logging`] | A log file for programs without a console |
 
@@ -30,6 +31,7 @@ pub mod focus;
 pub mod input;
 pub mod logging;
 pub mod magnify;
+pub mod notice;
 pub mod overlay;
 pub mod platform;
 pub mod power;

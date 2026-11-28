@@ -3,10 +3,12 @@
 
 use crate::magnify::Magnifier;
 use crate::speech::Voice;
-use crate::{input, overlay, sound};
+use crate::{input, notice, overlay, sound};
+use comochi_core::notify::{Kind, Notice, Reply};
 use comochi_core::platform::Point;
 use comochi_core::present::{Chime, Colours, Overlay, Presenter};
 use comochi_core::Rect;
+use std::collections::HashSet;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -14,6 +16,8 @@ pub struct WindowsPresenter {
     magnifier: Magnifier,
     voice: Voice,
     drawn: bool,
+    /// Cards already shown, so updating one does not chime again.
+    shown: HashSet<u64>,
 }
 
 impl WindowsPresenter {
@@ -53,5 +57,27 @@ impl Presenter for WindowsPresenter {
         }
         self.magnifier.reset();
         self.voice.hush();
+    }
+    fn notify(&mut self, card: &Notice) -> Result<(), String> {
+        let fresh = self.shown.insert(card.id);
+        if fresh && card.sound {
+            sound::play(match card.kind {
+                Kind::Info | Kind::Progress => Chime::Info,
+                Kind::Done => Chime::Done,
+                Kind::Stuck | Kind::Attention | Kind::Ask => Chime::Attention,
+            });
+        }
+        if fresh && card.speak {
+            let _ = self
+                .voice
+                .say(&format!("{}. {}", card.kind.title(), card.text));
+        }
+        notice::show(card)
+    }
+    fn dismiss(&mut self, id: u64) {
+        notice::dismiss(id);
+    }
+    fn replies(&mut self) -> Vec<(u64, Reply)> {
+        notice::replies()
     }
 }

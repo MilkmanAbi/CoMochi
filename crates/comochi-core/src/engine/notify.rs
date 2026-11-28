@@ -1,0 +1,188 @@
+//! `notify`: messages to the person, and their answers. CoMochi uses the same
+//! cards for what only the person can do, such as a Windows permission prompt.
+
+use super::{Call, Engine, Reply};
+use crate::notify::{Board, Kind, Notice, Reply as Answer, MAX_OPTIONS, MAX_TEXT};
+use crate::render::clean;
+use crate::steps::whole;
+use serde_json::Value;
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+const MAX_OPTION: usize = 40;
+pub(super) const UAC: &str = "uac: a Windows permission prompt is open and only the user can \
+answer it; tell them, then try again";
+const UAC_NOTICE: &str = "Windows is showing a permission box (User Account Control). \
+Only you can answer it: read it carefully, then choose Yes or No.";
+
+fn describe(answer: &Option<Answer>) -> String {
+    match answer {
+        None => "no answer yet".into(),
+        Some(Answer::Chose(option)) => format!("answer: {option}"),
+        Some(Answer::Stop) => "the user pressed Stop".into(),
+        Some(Answer::Dismissed) => "closed by the user".into(),
+    }
+}
+
+impl Engine {
+    /// Takes in what the person did with cards. Stop works like Esc.
+    pub(super) fn collect_replies(&mut self) {
+        for (id, reply) in self.presenter.replies() {
+            if reply == Answer::Stop {
+                self.stopped = true;
+            }
+            self.notices.answer(id, reply);
+        }
+    }
+
+    fn show(
+        &mut self,
+        session: &str,
+        notice: Notice,
+        replacing: Option<u64>,
+    ) -> Result<u64, String> {
+        let notice = self.notices.add(session, notice, replacing);
+        self.presenter.notify(&notice)?;
+        Ok(notice.id)
+    }
+
+    /// Follows Windows permission prompts. Call every few seconds.
+    pub(super) fn watch_prompts(&mut self) {
+        if self.worker {
+            return;
+        }
+        let open = self.platform.secure_prompt();
+        match (open, self.uac_notice) {
+            (true, None) => {
+                let notice = Notice {
+                    id: 0,
+                    kind: Kind::Attention,
+                    text: UAC_NOTICE.into(),
+                    percent: None,
+                    options: Vec::new(),
+                    sound: true,
+                    speak: false,
+                };
+                match self.show("comochi", notice, None) {
+                    Ok(id) => self.uac_notice = Some(id),
+                    Err(e) => eprintln!("comochi: could not show a notice: {e}"),
+                }
+            }
+            (false, Some(id)) => {
+                self.presenter.dismiss(id);
+                self.uac_notice = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn notify(&mut self, call: &Call, params: &Value) -> Result<Reply, String> {
+        self.collect_replies();
+        if let Some(id) = whole(&params["id"]) {
+            let entry = self
+                .notices
+                .get(id)
+                .ok_or_else(|| format!("no notice n{id}"))?;
+            if entry.reply.is_none() && entry.notice.kind == Kind::Ask {
+                return Err(format!("waiting: n{id} has no answer yet; ask again later"));
+            }
+            return Ok(Reply::text(format!("n{id} {}", describe(&entry.reply))));
+        }
+        let Some(text) = params["text"]
+            .as_str()
+            .map(|t| clean(t, MAX_TEXT))
+            .filter(|t| !t.is_empty())
+        else {
+            return Ok(Reply::text(recent(&self.notices, &call.session)));
+        };
+        let options: Vec<String> = match &params["options"] {
+            Value::Null => Vec::new(),
+            Value::Array(list) => list
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(|o| clean(o, MAX_OPTION))
+                        .filter(|o| !o.is_empty())
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or("options is a list of short texts")?,
+            _ => return Err("options is a list of short texts".into()),
+        };
+        let kind = match params["kind"].as_str() {
+            Some(k) => {
+                Kind::parse(k).ok_or("kind is info, progress, done, stuck, attention or ask")?
+            }
+            None if !options.is_empty() => Kind::Ask,
+            None => Kind::Info,
+        };
+        if kind == Kind::Ask && !(1..=MAX_OPTIONS).contains(&options.len()) {
+            return Err(format!("ask needs 1 to {MAX_OPTIONS} options"));
+        }
+        if kind != Kind::Ask && !options.is_empty() {
+            return Err("options are for kind ask".into());
+        }
+        let settings = call.config.notify;
+        let notice = Notice {
+            id: 0,
+            kind,
+            text,
+            percent: whole(&params["percent"]).map(|p| p.min(100) as u8),
+            options,
+            sound: settings.sound,
+            speak: settings.speak,
+        };
+        let progress = self.notices.open_progress(&call.session);
+        let replacing = if kind == Kind::Progress {
+            progress
+        } else {
+            None
+        };
+        let id = self.show(&call.session, notice, replacing)?;
+        if kind == Kind::Done {
+            if let Some(progress) = progress {
+                self.presenter.dismiss(progress);
+                self.notices.answer(progress, Answer::Dismissed);
+            }
+        }
+        if kind != Kind::Ask {
+            return Ok(Reply::text(format!("n{id} shown")));
+        }
+        // A question waits a while for the person, then asks to be retried.
+        let start = Instant::now();
+        loop {
+            self.collect_replies();
+            if let Some(reply) = self.notices.get(id).and_then(|e| e.reply.clone()) {
+                return Ok(Reply::text(format!("n{id} {}", describe(&Some(reply)))));
+            }
+            if start.elapsed() >= self.answer_wait {
+                return Err(format!(
+                    "waiting: n{id} has no answer yet; call notify with id {id} later"
+                ));
+            }
+            self.platform.sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+fn recent(board: &Board, session: &str) -> String {
+    let mut text = String::new();
+    for entry in board
+        .entries
+        .iter()
+        .filter(|e| e.session == session || e.session == "comochi")
+    {
+        let _ = writeln!(
+            text,
+            "n{} {} \"{}\" - {}",
+            entry.notice.id,
+            entry.notice.kind.name(),
+            clean(&entry.notice.text, 60),
+            describe(&entry.reply)
+        );
+    }
+    if text.is_empty() {
+        "no notices".into()
+    } else {
+        text.trim_end().to_string()
+    }
+}

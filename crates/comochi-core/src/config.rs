@@ -30,6 +30,26 @@ pub struct Config {
     pub power_settings: Approval,
     /// Keep `audit.jsonl`.
     pub audit: bool,
+    pub notify: NotifySettings,
+}
+
+/// How messages to the person are delivered.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NotifySettings {
+    /// A chime with each message.
+    pub sound: bool,
+    /// Read each message aloud (or through the screen reader).
+    pub speak: bool,
+}
+
+impl Default for NotifySettings {
+    fn default() -> Self {
+        NotifySettings {
+            sound: true,
+            speak: false,
+        }
+    }
 }
 
 impl Default for Config {
@@ -41,6 +61,7 @@ impl Default for Config {
             lock_mode: false,
             power_settings: Approval::Ask,
             audit: true,
+            notify: NotifySettings::default(),
         }
     }
 }

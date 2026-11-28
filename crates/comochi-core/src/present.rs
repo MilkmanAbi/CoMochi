@@ -3,6 +3,7 @@
 //! None of it touches the apps.
 
 use crate::model::Rect;
+use crate::notify::{Notice, Reply};
 use crate::platform::{Point, WindowId};
 use std::time::Instant;
 
@@ -89,6 +90,12 @@ pub trait Presenter {
     fn clicked_inside(&mut self, rect: Rect, since: Instant) -> bool;
     /// Undoes zoom, colours and overlays.
     fn reset(&mut self);
+    /// Shows a card, or updates the card with the same id.
+    fn notify(&mut self, notice: &Notice) -> Result<(), String>;
+    /// Takes a card away.
+    fn dismiss(&mut self, id: u64);
+    /// What the person did with cards since the last call.
+    fn replies(&mut self) -> Vec<(u64, Reply)>;
 }
 
 /// For engines with nothing to show on, such as tests that do not care.
@@ -113,4 +120,11 @@ impl Presenter for Silent {
         false
     }
     fn reset(&mut self) {}
+    fn notify(&mut self, _: &Notice) -> Result<(), String> {
+        Ok(())
+    }
+    fn dismiss(&mut self, _: u64) {}
+    fn replies(&mut self) -> Vec<(u64, Reply)> {
+        Vec::new()
+    }
 }

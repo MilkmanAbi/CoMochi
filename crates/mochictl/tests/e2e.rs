@@ -17,14 +17,14 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetDlgItem, GetForegroundWindow, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER,
+    FindWindowExW, FindWindowW, GetDlgItem, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SetWindowPos, BM_CLICK,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
 };
 
 const CTL: &str = env!("CARGO_BIN_EXE_mochictl");
@@ -313,7 +313,10 @@ fn mcp_protocol_and_refusals() {
     let list = mcp.rpc("tools/list", json!({}));
     let tools = list["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["apps", "state", "look", "act", "mode", "awake"]);
+    assert_eq!(
+        names,
+        ["apps", "state", "look", "act", "assist", "notify", "mode", "awake"]
+    );
     println!(
         "tool definitions: {} chars",
         list["result"]["tools"].to_string().len()
@@ -727,6 +730,89 @@ fn background_wheel_and_tab_reach_classic_controls() {
     assert!(result.contains("tab+"), "{result}");
     fixture.expect("apply:");
     fixture.assert_not_foreground("tabbing in the background");
+}
+
+/// Waits for a card, then presses one of its buttons as a person would.
+fn press_on_card(label: &str) -> String {
+    let start = Instant::now();
+    loop {
+        unsafe {
+            let mut after = None;
+            while let Ok(card) = FindWindowExW(None, after, w!("CoMochiCard"), None) {
+                let mut name = [0u16; 300];
+                let length = GetWindowTextW(card, &mut name);
+                if let Ok(button) =
+                    FindWindowExW(Some(card), None, w!("BUTTON"), &HSTRING::from(label))
+                {
+                    let _ = PostMessageW(Some(button), BM_CLICK, WPARAM(0), LPARAM(0));
+                    return String::from_utf16_lossy(&name[..length as usize]);
+                }
+                after = Some(card);
+            }
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "no card with {label}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn notices_reach_the_person_and_their_answers_come_back() {
+    let home = Home::quiet("notify");
+    let shown = home.ok(&[
+        "notify",
+        "Looking for your photos",
+        "--kind",
+        "progress",
+        "--percent",
+        "20",
+    ]);
+    assert_eq!(shown.trim(), "n1 shown");
+    // A question waits for the answer.
+    let asking = home
+        .command()
+        .args([
+            "notify",
+            "Put them in a folder?",
+            "--option",
+            "Yes",
+            "--option",
+            "No",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let card = press_on_card("Yes");
+    assert!(
+        card.contains("Your assistant asks: Put them in a folder?"),
+        "{card}"
+    );
+    let answer = asking.wait_with_output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&answer.stdout).trim(),
+        "n2 answer: Yes"
+    );
+    // Stop on the progress card holds the agent, like Esc.
+    press_on_card("Stop the assistant");
+    let fixture = Fixture::start(&home, "notify");
+    let w = fixture.number(&home.ok(&["apps"]));
+    home.ok(&["state", &w.to_string()]);
+    let start = Instant::now();
+    loop {
+        let (code, text) = home.run(&["act", &w.to_string(), "key tab"]);
+        if code == 1 && text.contains("stopped") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "{text}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let recent = home.ok(&["notify"]);
+    assert!(
+        recent.contains("n1 progress \"Looking for your photos\" - the user pressed Stop"),
+        "{recent}"
+    );
 }
 
 /// Drags, hovering and finger gestures, with the real pointer and touch

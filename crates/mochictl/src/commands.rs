@@ -142,6 +142,21 @@ pub enum Command {
         #[arg(required = true)]
         steps: Vec<String>,
     },
+    /// Message the person; with no text, list recent notices and replies
+    Notify {
+        text: Option<String>,
+        /// info, progress, done, stuck, attention or ask
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        percent: Option<u8>,
+        /// A button for a question (repeat for more)
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Get the answer to an earlier question
+        #[arg(long)]
+        id: Option<u64>,
+    },
     /// Show or set how the PC is shared: takeover, handsoff, background, separate
     Mode {
         set: Option<String>,
@@ -326,6 +341,22 @@ impl Command {
                 given(vec![
                     ("w", w.clone().map(Value::from)),
                     ("steps", Some(json!(steps))),
+                ]),
+            ),
+            Command::Notify {
+                text,
+                kind,
+                percent,
+                options,
+                id,
+            } => plan(
+                method::NOTIFY,
+                given(vec![
+                    ("text", text.clone().map(Value::from)),
+                    ("kind", kind.clone().map(Value::from)),
+                    ("percent", percent.map(Value::from)),
+                    ("options", (!options.is_empty()).then(|| json!(options))),
+                    ("id", id.map(Value::from)),
                 ]),
             ),
             Command::Mode { set, close } => plan(

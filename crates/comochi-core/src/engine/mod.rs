@@ -8,11 +8,13 @@
 //! | `act.rs` | `act` |
 //! | `control.rs` | `mode`, `awake`, `status`, `hello`, `desktop` |
 //! | `assist.rs` | `assist` |
+//! | `notify.rs` | `notify`, and CoMochi's own notices |
 
 mod act;
 mod apps;
 mod assist;
 mod control;
+mod notify;
 mod observe;
 
 use crate::approval::{Approvals, Prompt};
@@ -125,6 +127,11 @@ pub struct Engine {
     overlays: HashMap<String, Vec<Overlay>>,
     /// The magnification set with `assist`, to put back after real input.
     zoom: (f64, Option<Point>),
+    notices: crate::notify::Board,
+    /// The card shown while a Windows permission prompt is open.
+    uac_notice: Option<u64>,
+    /// How long a call waits for the person.
+    answer_wait: Duration,
     separate: Option<Box<dyn SeparateDesktop>>,
     keeper: Keeper,
     approvals: Approvals,
@@ -161,6 +168,9 @@ impl Engine {
             presenter: backends.presenter,
             overlays: HashMap::new(),
             zoom: (1.0, None),
+            notices: Default::default(),
+            uac_notice: None,
+            answer_wait: setup.answer_wait,
             separate: backends.separate,
             keeper: Keeper::new(backends.power, journal),
             approvals: Approvals::new(backends.prompt, setup.answer_wait),
@@ -227,6 +237,8 @@ impl Engine {
     /// Call every few seconds.
     pub fn tick(&mut self) {
         self.keeper.tick(Instant::now());
+        self.collect_replies();
+        self.watch_prompts();
         if let Some(separate) = &mut self.separate {
             separate.tick();
         }
@@ -280,6 +292,8 @@ impl Engine {
             self.follow_settings(&call.config);
         }
         self.session(&call.session).last_used = Instant::now();
+        // A Stop pressed on a card counts before anything else happens.
+        self.collect_replies();
 
         let forwarded = [
             method::APPS,
@@ -307,6 +321,7 @@ impl Engine {
             method::LOOK => self.look(&call, params),
             method::ACT => self.act(&call, params),
             method::ASSIST => self.assist(&call, params),
+            method::NOTIFY => self.notify(&call, params),
             method::MODE => self.mode_call(&call, params),
             method::AWAKE => self.awake(&call, params),
             method::STATUS => self.status(params),

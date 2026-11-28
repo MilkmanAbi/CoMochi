@@ -24,6 +24,9 @@ impl Engine {
         if self.stopped {
             return Err(STOPPED.into());
         }
+        if self.platform.secure_prompt() {
+            return Err(super::notify::UAC.into());
+        }
         if behaviour.pause_on_touch && self.platform.idle() < HANDSOFF_IDLE {
             return Err(PAUSED.into());
         }

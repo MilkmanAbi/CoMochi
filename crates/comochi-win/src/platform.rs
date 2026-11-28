@@ -214,6 +214,9 @@ impl Platform for WindowsPlatform {
             stop_seen: Cell::new(false),
         })
     }
+    fn secure_prompt(&mut self) -> bool {
+        crate::process::running("consent.exe")
+    }
     fn notify(&mut self, text: &str) {
         banner::send(Order::Notice {
             text: text.to_string(),

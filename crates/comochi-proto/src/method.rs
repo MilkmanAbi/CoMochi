@@ -8,6 +8,7 @@ pub const ACT: &str = "act";
 pub const MODE: &str = "mode";
 pub const AWAKE: &str = "awake";
 pub const ASSIST: &str = "assist";
+pub const NOTIFY: &str = "notify";
 
 /// Introduces a session: which processes belong to the caller, and optionally
 /// a narrower list of apps it may use.
@@ -22,4 +23,4 @@ pub const SHUTDOWN: &str = "shutdown";
 pub const PING: &str = "ping";
 
 /// Methods an agent calls, in the order they are listed.
-pub const AGENT: [&str; 7] = [APPS, STATE, LOOK, ACT, ASSIST, MODE, AWAKE];
+pub const AGENT: [&str; 8] = [APPS, STATE, LOOK, ACT, ASSIST, NOTIFY, MODE, AWAKE];

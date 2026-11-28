@@ -3,6 +3,7 @@
 
 use comochi_core::approval::{Answer, Prompt, Question};
 use comochi_core::awake::{Power, PowerStatus, Setting, Values};
+use comochi_core::notify::{Notice, Reply};
 use comochi_core::platform::*;
 use comochi_core::present::{Chime, Colours, Overlay, Presenter};
 use comochi_core::separate::SeparateDesktop;
@@ -39,6 +40,9 @@ struct World {
     held: (bool, bool),
     running: HashSet<u32>,
     clicks: Vec<(i32, i32)>,
+    replies: Vec<(u64, Reply)>,
+    shown: u64,
+    uac: bool,
 }
 
 impl Default for World {
@@ -61,6 +65,9 @@ impl Default for World {
             held: (false, false),
             running: HashSet::from([777]),
             clicks: Vec::new(),
+            replies: Vec::new(),
+            shown: 0,
+            uac: false,
         }
     }
 }
@@ -295,7 +302,12 @@ impl Platform for Screen {
     fn notify(&mut self, text: &str) {
         self.0.borrow_mut().log.push(format!("notify {text}"));
     }
-    fn sleep(&mut self, _: Duration) {}
+    fn sleep(&mut self, _: Duration) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    fn secure_prompt(&mut self) -> bool {
+        self.0.borrow().uac
+    }
 }
 
 /// Records what would be shown; `clicks` are the person's clicks to report.
@@ -346,6 +358,28 @@ impl Presenter for Show {
     }
     fn reset(&mut self) {
         self.0.borrow_mut().log.push("reset".into());
+    }
+    fn notify(&mut self, notice: &Notice) -> Result<(), String> {
+        let mut w = self.0.borrow_mut();
+        w.shown = w.shown.max(notice.id);
+        w.log.push(format!(
+            "notice n{} {:?} {} {:?}",
+            notice.id, notice.kind, notice.text, notice.options
+        ));
+        Ok(())
+    }
+    fn dismiss(&mut self, id: u64) {
+        self.0.borrow_mut().log.push(format!("dismiss n{id}"));
+    }
+    /// A person can only answer cards that are on screen.
+    fn replies(&mut self) -> Vec<(u64, Reply)> {
+        let mut w = self.0.borrow_mut();
+        let shown = w.shown;
+        let (now, later) = std::mem::take(&mut w.replies)
+            .into_iter()
+            .partition(|(id, _)| *id <= shown);
+        w.replies = later;
+        now
     }
 }
 
@@ -428,7 +462,7 @@ fn build(
         Setup {
             home: home.to_path_buf(),
             worker: false,
-            answer_wait: Duration::from_secs(5),
+            answer_wait: Duration::from_secs(2),
         },
     )
 }
@@ -1061,4 +1095,104 @@ fn passwords_are_never_read_aloud_and_pointing_is_not_for_background() {
         "needs_foreground",
     );
     quiet.ok("assist", json!({"w": 1, "steps": ["highlight 2"]}));
+}
+
+#[test]
+fn notices_update_in_place_and_questions_get_answers() {
+    let mut rig = Rig::new("notify", allow());
+    let shown = rig.ok("notify", json!({"text": "Opening your email"}));
+    assert_eq!(shown, "n1 shown");
+    rig.ok(
+        "notify",
+        json!({"text": "Step 1 of 3", "kind": "progress", "percent": 30}),
+    );
+    rig.ok(
+        "notify",
+        json!({"text": "Step 2 of 3", "kind": "progress", "percent": 60}),
+    );
+    rig.ok(
+        "notify",
+        json!({"text": "Your letter is sent", "kind": "done"}),
+    );
+    let log = rig.log();
+    assert_eq!(
+        log,
+        [
+            "notice n1 Info Opening your email []",
+            "notice n2 Progress Step 1 of 3 []",
+            "notice n2 Progress Step 2 of 3 []",
+            "notice n3 Done Your letter is sent []",
+            "dismiss n2",
+        ],
+        "{log:?}"
+    );
+
+    rig.world
+        .borrow_mut()
+        .replies
+        .push((4, Reply::Chose("Yes, send it".into())));
+    let answer = rig.ok(
+        "notify",
+        json!({"text": "Send the letter to Anna?", "options": ["Yes, send it", "No"]}),
+    );
+    assert_eq!(answer, "n4 answer: Yes, send it");
+    let waiting = rig.fails(
+        "notify",
+        json!({"text": "Which photo?", "options": ["Left", "Right"]}),
+        "waiting: n5",
+    );
+    assert!(waiting.contains("id 5"), "{waiting}");
+    rig.fails("notify", json!({"id": 5}), "waiting");
+    rig.world
+        .borrow_mut()
+        .replies
+        .push((5, Reply::Chose("Left".into())));
+    assert_eq!(rig.ok("notify", json!({"id": 5})), "n5 answer: Left");
+    let recent = rig.ok("notify", json!({}));
+    assert!(
+        recent.contains("n4 ask \"Send the letter to Anna?\" - answer: Yes, send it"),
+        "{recent}"
+    );
+
+    for (bad, why) in [
+        (json!({"text": "x", "kind": "ask"}), "options"),
+        (
+            json!({"text": "x", "kind": "info", "options": ["a"]}),
+            "for kind ask",
+        ),
+        (json!({"text": "x", "kind": "shout"}), "kind is"),
+        (json!({"id": 99}), "no notice"),
+    ] {
+        rig.fails("notify", bad, why);
+    }
+}
+
+#[test]
+fn stop_on_a_card_and_windows_permission_prompts_hold_the_agent() {
+    let mut rig = Rig::new("notify-stop", allow());
+    rig.read_form();
+    rig.ok("notify", json!({"text": "Working", "kind": "progress"}));
+    rig.world.borrow_mut().replies.push((1, Reply::Stop));
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "stopped");
+
+    let mut rig = Rig::new("notify-uac", allow());
+    rig.read_form();
+    rig.world.borrow_mut().uac = true;
+    rig.engine.tick();
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "uac:");
+    let log = rig.log();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("notice n1 Attention Windows is showing a permission box")),
+        "{log:?}"
+    );
+    rig.engine.tick();
+    assert!(
+        !rig.log().iter().any(|l| l.starts_with("notice")),
+        "shown once"
+    );
+    rig.world.borrow_mut().uac = false;
+    rig.engine.tick();
+    assert_eq!(rig.log(), ["dismiss n1"]);
+    rig.ok("act", json!({"w": 1, "steps": ["click 2"], "obs": "none"}));
 }
