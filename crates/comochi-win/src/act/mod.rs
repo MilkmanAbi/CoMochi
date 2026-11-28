@@ -15,7 +15,7 @@ use crate::win;
 use comochi_core::platform::{Acted, Button, Direction, Gesture, InputRules, Refusal};
 use comochi_core::Rect;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{Interface, BSTR};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -558,8 +558,9 @@ fn press_tab(window: HWND, count: i32, backwards: bool, rules: InputRules) -> Re
     Ok(())
 }
 
-/// Moves focus with Tab: the estimated presses in one burst, then one at a time
-/// until focus arrives, goes all the way round, or the limit is reached.
+/// Moves focus with Tab, one press at a time, checking after each where focus
+/// went. The estimate gives the direction, and says when going on means Tab has
+/// gone all the way round.
 pub fn tab_to(
     automation: &IUIAutomation,
     element: &IUIAutomationElement,
@@ -590,28 +591,30 @@ pub fn tab_to(
     let backwards = estimate < 0 && rules.real_input;
     let sign = if backwards { -1 } else { 1 };
     let start = focus_mark(automation, window, rules);
-    let burst = estimate.abs().clamp(1, MOST_TABS);
-    press_tab(window, burst, backwards, rules)?;
-    std::thread::sleep(Duration::from_millis(80));
-    let mut used = burst;
-    loop {
+    let mut used = 0;
+    while used < MOST_TABS {
+        let before = focus_mark(automation, window, rules);
+        press_tab(window, 1, backwards, rules)?;
+        used += 1;
+        // Wait for focus to move, briefly: some stops are not reported.
+        let pressed = Instant::now();
+        while focus_mark(automation, window, rules) == before
+            && pressed.elapsed() < Duration::from_millis(150)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         if has_focus(automation, element, window, rules).ok_or_else(unknown)? {
             return Ok(sign * used);
         }
-        if used >= MOST_TABS {
-            return Err(Refusal::new(
-                "not_reached",
-                format!("{used} presses of Tab did not reach it; click it instead"),
-            ));
-        }
-        if used > burst && focus_mark(automation, window, rules) == start {
+        if used > 1 && focus_mark(automation, window, rules) == start {
             return Err(Refusal::new(
                 "not_reached",
                 "Tab went all the way round without reaching it; click it instead",
             ));
         }
-        press_tab(window, 1, backwards, rules)?;
-        used += 1;
-        std::thread::sleep(Duration::from_millis(40));
     }
+    Err(Refusal::new(
+        "not_reached",
+        format!("{used} presses of Tab did not reach it; click it instead"),
+    ))
 }

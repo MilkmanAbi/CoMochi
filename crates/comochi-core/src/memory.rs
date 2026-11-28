@@ -535,7 +535,9 @@ fn tab_order(header: &str, id: &str, lines: &[Line], budget: usize) -> Observati
     let focused = order
         .iter()
         .position(|l| l.node.flags.has(crate::model::Flags::FOCUSED));
-    let mut text = format!("{header} v={id} (Tab order, presses from focus; estimates)");
+    let mut text = format!(
+        "{header} v={id} (Tab order, presses from focus; estimates: `tab <ref>` goes there and checks)"
+    );
     if focused.is_none() {
         text.push_str(
             "\nnothing has focus yet, so counts may be one short; `tab <ref>` checks and corrects",
