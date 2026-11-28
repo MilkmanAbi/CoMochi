@@ -16,8 +16,12 @@ pub enum Shape {
     Arrow { target: Rect },
     /// Everything but this is dimmed.
     Spotlight { rect: Rect },
+    /// Everything but these is dimmed: less to look at.
+    Focus { rects: Vec<Rect> },
     /// Words next to something.
     Caption { near: Rect, text: String },
+    /// Plain words laid over something hard to understand, such as an error.
+    Explain { over: Rect, text: String },
 }
 
 /// A shape, and the window it belongs to: it moves with that window and hides
@@ -101,6 +105,10 @@ pub trait Presenter {
     fn quiet(&mut self) -> Option<String> {
         None
     }
+    /// Shows a lens, or takes it away with `None`.
+    fn lens(&mut self, _lens: Option<&Lens>) -> Result<(), String> {
+        Err("unsupported: enlarging is not available here".into())
+    }
     /// Shows the guide panel, or hides it with `None`.
     fn panel(&mut self, _panel: Option<&Panel>) -> Result<(), String> {
         Ok(())
@@ -113,10 +121,25 @@ pub trait Presenter {
     fn panel_rect(&mut self) -> Option<Rect> {
         None
     }
+    /// Points the person asked about ("what's this?") since the last call.
+    fn questions(&mut self) -> Vec<Point> {
+        Vec::new()
+    }
     /// Where the person last clicked, if since `since`.
     fn last_click(&mut self, _since: Instant) -> Option<Point> {
         None
     }
+}
+
+/// A live, enlarged view of part of the screen, beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lens {
+    /// What to enlarge, on screen; `None` follows keyboard focus.
+    pub source: Option<Rect>,
+    /// The window it belongs to: the lens follows it.
+    pub window: Option<WindowId>,
+    pub frame: Rect,
+    pub factor: f64,
 }
 
 /// A small window beside a control: what to do, in large text, with buttons.

@@ -52,7 +52,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "assist",
-            "description": "Help the person see and do things; touches no app. Steps: \"arrow 5 'Click Send'\", \"highlight 5 'caption'\", \"spotlight w 'caption'\" (captions optional), \"label @x,y 'text'\", \"clear\", \"zoom 2 5\" (zoom 1 is normal), \"colors invert|grayscale|contrast|normal\", \"speak 'text'\", \"read 5\", \"beep done|attention|problem\", \"point 5\", \"wait click 5\" (up to 20 s; repeat to wait on). Targets: refs, @x,y, w (the window).",
+            "description": "Help the person see and do things; touches no app. Steps: \"arrow 5 'Click Send'\", \"highlight 5 'caption'\", \"spotlight w 'caption'\" (captions optional), \"label @x,y 'text'\", \"explain 5 'plain words'\" (over a confusing message), \"focus 3 5\" (dim the rest), \"enlarge 5 3|focus|off\", \"clear\", \"zoom 2 5\" (zoom 1 is normal), \"colors invert|grayscale|contrast|normal\", \"speak 'text'\", \"read 5\", \"beep done|attention|problem\", \"point 5\", \"wait click 5\" (20 s; repeat to wait on). Targets: refs, names, @x,y, w (the window).",
             "inputSchema": {"type": "object", "properties": {
                 "w": {"type": "integer"},
                 "steps": {"type": "array", "items": {}}
@@ -128,6 +128,6 @@ mod tests {
         assert_eq!(names, method::AGENT);
         let size = tools.to_string().len();
         // About 1,100 tokens for eight tools; detail belongs in the guide.
-        assert!(size < 5100, "tool definitions grew to {size} characters");
+        assert!(size < 5200, "tool definitions grew to {size} characters");
     }
 }

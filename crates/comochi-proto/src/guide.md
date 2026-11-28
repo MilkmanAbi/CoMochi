@@ -90,6 +90,11 @@ learn, cannot see well, or should do a step themselves.
 mochictl assist --w 1 "arrow 5 'Click Send to post your letter'"
 mochictl assist --w 1 "spotlight 5" "speak 'Now press the blue Send button'"
 mochictl assist --w 1 "wait click 5"       until they click it (20 s; repeat to wait on)
+mochictl assist --w 1 "explain 9 'Your password was not accepted. Try again.'"
+                                             plain words laid over a confusing message
+mochictl assist --w 1 "focus 3 5"            dim everything but these controls
+mochictl assist --w 1 "enlarge 5 3"          show 5 three times larger beside itself
+mochictl assist "enlarge focus"  /  "enlarge off"   follow the text cursor / remove
 mochictl assist "zoom 2"  /  "zoom 1"        magnify the screen / back to normal
 mochictl assist "colors contrast"            invert | grayscale | contrast | normal
 mochictl assist --w 1 "read 7"               read an element aloud
@@ -147,6 +152,10 @@ of `act`: give every step at once, each a control and what to say, then call
 `guide` with `id` and `wait 20` to hear how it goes. Say what to do in plain,
 short words ("Press Save", not "Invoke the Save command"). If they press I'm
 lost, explain with `assist` or `notify`, or start a simpler guide.
+
+When the person presses Ctrl+Alt+H ("what's this?"), your next reply ends
+with `question: ...` naming the control under their pointer. Answer it in
+plain words: `explain` over it, `speak`, or both.
 
 ## Keeping the PC awake
 

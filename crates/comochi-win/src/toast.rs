@@ -55,6 +55,20 @@ pub const SHORTCUT: &str = "Ctrl+Alt+Space";
 const STOPPED_BY_KEY: u64 = 0;
 const GROUP: &str = "comochi";
 const HOTKEY: i32 = 1;
+/// "What's this?": asks the agent about the control under the pointer.
+const ASK_KEY: i32 = 2;
+pub const ASK_SHORTCUT: &str = "Ctrl+Alt+H";
+/// The notification saying a question went to the agent.
+const ASKED_NOTICE: u64 = u64::MAX - 1;
+static ASKED: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
+
+/// Points the person asked about with the "what's this?" key since the last call.
+pub fn questions() -> Vec<(i32, i32)> {
+    ASKED
+        .lock()
+        .map(|mut a| std::mem::take(&mut *a))
+        .unwrap_or_default()
+}
 /// The class Windows calls for the everyday data folder.
 const MAIN_CLASS: GUID = GUID::from_u128(0x5c0a_3e0e_7d1f_4b7c_9a51_2f6b_c0d3_a11d);
 
@@ -730,6 +744,17 @@ fn run(orders: Receiver<Order>, identity: Identity, icon: PathBuf) {
     if let Err(e) = shortcut {
         eprintln!("comochi: {SHORTCUT} is taken by another program: {e}");
     }
+    let ask = unsafe {
+        RegisterHotKey(
+            None,
+            ASK_KEY,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            u32::from(b'H'),
+        )
+    };
+    if let Err(e) = ask {
+        eprintln!("comochi: {ASK_SHORTCUT} is taken by another program: {e}");
+    }
     let app = HSTRING::from(identity.app.as_str());
     if let Err(e) = clear_leftovers(&app) {
         eprintln!("comochi: could not tidy old notifications: {}", e.message());
@@ -775,6 +800,9 @@ fn run(orders: Receiver<Order>, identity: Identity, icon: PathBuf) {
             if message.message == WM_HOTKEY && message.wParam.0 == HOTKEY as usize {
                 stop_by_key(&identity, &mut shown, &mut sequence);
             }
+            if message.message == WM_HOTKEY && message.wParam.0 == ASK_KEY as usize {
+                ask_by_key(&identity, &mut shown, &mut sequence);
+            }
         }
     }
     if let Ok(cookie) = cookie {
@@ -782,6 +810,26 @@ fn run(orders: Receiver<Order>, identity: Identity, icon: PathBuf) {
             let _ = CoRevokeClassObject(cookie);
         }
     }
+}
+
+/// "What's this?": remember where the pointer is for the agent, and say so.
+fn ask_by_key(identity: &Identity, shown: &mut HashMap<u64, Shown>, sequence: &mut u32) {
+    let mut at = windows::Win32::Foundation::POINT::default();
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) };
+    if let Ok(mut asked) = ASKED.lock() {
+        asked.push((at.x, at.y));
+    }
+    let notice = Notice {
+        id: ASKED_NOTICE,
+        kind: Kind::Info,
+        text: "I have asked your assistant what this is. It will explain next time it is working."
+            .into(),
+        percent: None,
+        options: Vec::new(),
+        sound: true,
+        speak: false,
+    };
+    let _ = display(&notice, identity, shown, sequence);
 }
 
 /// The shortcut: stop the assistant, and say so.

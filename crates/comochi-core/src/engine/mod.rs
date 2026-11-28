@@ -135,6 +135,10 @@ pub struct Engine {
     /// The guide on screen, if any, and the number of the last one.
     guide: Option<guide::Guide>,
     next_guide: u64,
+    /// The session whose lens is up.
+    lens: Option<String>,
+    /// "What's this?" presses not yet passed to an agent.
+    asked: Vec<(Point, Instant)>,
     /// How long a call waits for the person.
     answer_wait: Duration,
     separate: Option<Box<dyn SeparateDesktop>>,
@@ -177,6 +181,8 @@ impl Engine {
             uac_notice: None,
             guide: None,
             next_guide: 0,
+            lens: None,
+            asked: Vec::new(),
             answer_wait: setup.answer_wait,
             separate: backends.separate,
             keeper: Keeper::new(backends.power, journal),
@@ -215,11 +221,17 @@ impl Engine {
 
     pub fn handle(&mut self, request: &Request) -> Response {
         match self.dispatch(request) {
-            Ok(Dispatched::Local(reply)) => Response {
-                id: request.id,
-                ok: reply.ok,
-                content: reply.content,
-            },
+            Ok(Dispatched::Local(mut reply)) => {
+                // The person's "what's this?" reaches the next agent to call.
+                if let Some(question) = self.question_for(&request.session, &request.method) {
+                    reply.content.push(Content::text(question));
+                }
+                Response {
+                    id: request.id,
+                    ok: reply.ok,
+                    content: reply.content,
+                }
+            }
             Ok(Dispatched::Forwarded(response)) => Response {
                 id: request.id,
                 ..response
@@ -238,6 +250,10 @@ impl Engine {
             self.clear_overlays_of(session);
             self.drop_cards_of(session);
             self.drop_guide_of(session);
+            if self.lens.as_deref() == Some(session) {
+                let _ = self.presenter.lens(None);
+                self.lens = None;
+            }
             self.sessions.remove(session);
             self.policy.forget_session(session);
         }

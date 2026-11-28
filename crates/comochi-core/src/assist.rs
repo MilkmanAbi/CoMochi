@@ -14,9 +14,12 @@ use std::cell::RefCell;
 /// short enough not to hold up other callers. Waiting longer is another call.
 pub const MAX_WAIT_SECONDS: u64 = 20;
 pub const MAX_ZOOM: f64 = 8.0;
+pub const MAX_ENLARGE: f64 = 6.0;
 
 const OPS: &str =
-    "ops: highlight arrow spotlight label clear zoom colors speak read beep point wait";
+    "ops: highlight arrow spotlight focus label explain clear zoom enlarge colors speak read beep point wait";
+/// Most controls one `focus` keeps bright.
+pub const MAX_FOCUS: usize = 8;
 
 /// What a step is about: an element, a pixel of the last picture, or the whole
 /// window.
@@ -52,6 +55,19 @@ pub enum Help {
     Label {
         spot: Spot,
         text: String,
+    },
+    /// Plain words laid over something hard to understand.
+    Explain {
+        spot: Spot,
+        text: String,
+    },
+    /// Dims everything but these.
+    Focus(Vec<Spot>),
+    /// Shows a control enlarged beside itself, live; `None` follows keyboard
+    /// focus. A factor of 1 or less removes it.
+    Enlarge {
+        spot: Option<Spot>,
+        factor: f64,
     },
     Clear,
     Zoom {
@@ -108,7 +124,8 @@ impl Help {
         let most = match op {
             "clear" => 1,
             "speak" | "read" | "beep" | "point" | "colors" | "colours" => 2,
-            "highlight" | "arrow" | "spotlight" | "label" | "zoom" => 3,
+            "highlight" | "arrow" | "spotlight" | "label" | "explain" | "zoom" | "enlarge" => 3,
+            "focus" => MAX_FOCUS + 1,
             "wait" => 4,
             _ => return Err(OPS.into()),
         };
@@ -133,6 +150,35 @@ impl Help {
                 text: text(2)?,
             },
             "clear" => Help::Clear,
+            "explain" => Help::Explain {
+                spot: target(1)?,
+                text: text(2)?,
+            },
+            "focus" => {
+                if list.len() < 2 {
+                    return Err("focus needs the controls to keep bright".into());
+                }
+                Help::Focus((1..list.len()).map(&target).collect::<Result<_, _>>()?)
+            }
+            "enlarge" => {
+                let off = arg(1).and_then(Value::as_str) == Some("off");
+                let follow = arg(1).and_then(Value::as_str) == Some("focus");
+                Help::Enlarge {
+                    spot: if off || follow {
+                        None
+                    } else {
+                        Some(target(1)?)
+                    },
+                    factor: if off {
+                        1.0
+                    } else {
+                        arg(2)
+                            .and_then(crate::steps::real)
+                            .unwrap_or(2.5)
+                            .clamp(1.5, MAX_ENLARGE)
+                    },
+                }
+            }
             "zoom" => Help::Zoom {
                 level: arg(1)
                     .and_then(crate::steps::real)
@@ -177,6 +223,9 @@ impl Help {
             Help::Arrow { .. } => "arrow",
             Help::Spotlight { .. } => "spotlight",
             Help::Label { .. } => "label",
+            Help::Focus(_) => "focus",
+            Help::Explain { .. } => "explain",
+            Help::Enlarge { .. } => "enlarge",
             Help::Clear => "clear",
             Help::Zoom { .. } => "zoom",
             Help::Colours(_) => "colors",
@@ -195,9 +244,11 @@ impl Help {
             | Help::Arrow { spot, .. }
             | Help::Spotlight { spot, .. }
             | Help::Label { spot, .. }
+            | Help::Explain { spot, .. }
             | Help::Point(spot)
             | Help::WaitClick { spot, .. } => Some(*spot),
-            Help::Zoom { spot, .. } => *spot,
+            Help::Zoom { spot, .. } | Help::Enlarge { spot, .. } => *spot,
+            Help::Focus(spots) => spots.first().copied(),
             Help::Read(r) => Some(Spot::At(At::Ref(*r))),
             _ => None,
         }
@@ -218,7 +269,7 @@ fn tuple_from_text(text: &str) -> Result<Vec<Value>, String> {
                 tuple.push(json!(literal(rest)?));
             }
         }
-        "highlight" | "arrow" | "spotlight" | "label" => {
+        "highlight" | "arrow" | "spotlight" | "label" | "explain" => {
             let (first, after) = split_target(rest);
             if !first.is_empty() {
                 tuple.push(json!(first));

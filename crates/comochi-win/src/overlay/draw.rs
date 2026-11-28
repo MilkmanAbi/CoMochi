@@ -163,7 +163,7 @@ enum Paint {
     },
     Dim {
         monitor: Rect,
-        hole: Rect,
+        holes: Vec<Rect>,
         scale: f32,
     },
     Card {
@@ -225,6 +225,28 @@ fn union(a: Rect, b: Rect) -> Rect {
         w: (a.x + a.w).max(b.x + b.w) - x,
         h: (a.y + a.h).max(b.y + b.h) - y,
     }
+}
+
+/// Joins overlapping holes, so cutting them out never fills one back in.
+fn merge(mut holes: Vec<Rect>) -> Vec<Rect> {
+    let overlap = |a: &Rect, b: &Rect| {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    };
+    let mut joined = true;
+    while joined {
+        joined = false;
+        'outer: for i in 0..holes.len() {
+            for j in i + 1..holes.len() {
+                if overlap(&holes[i], &holes[j]) {
+                    let b = holes.remove(j);
+                    holes[i] = union(holes[i], b);
+                    joined = true;
+                    break 'outer;
+                }
+            }
+        }
+    }
+    holes
 }
 
 fn inflate(r: Rect, by: i32) -> Rect {
@@ -321,7 +343,22 @@ impl Painter {
                     let (_, scale) = monitor_of(*rect);
                     paints.push(Paint::Dim {
                         monitor: monitor_bounds(*rect),
-                        hole: inflate(*rect, (10.0 * scale) as i32),
+                        holes: vec![inflate(*rect, (10.0 * scale) as i32)],
+                        scale,
+                    });
+                }
+                Shape::Focus { rects } => {
+                    let Some(first) = rects.first() else {
+                        continue;
+                    };
+                    let (_, scale) = monitor_of(*first);
+                    let holes = rects
+                        .iter()
+                        .map(|r| inflate(*r, (8.0 * scale) as i32))
+                        .collect();
+                    paints.push(Paint::Dim {
+                        monitor: monitor_bounds(*first),
+                        holes: merge(holes),
                         scale,
                     });
                 }
@@ -360,8 +397,48 @@ impl Painter {
                         scale,
                     });
                 }
-                Shape::Caption { .. } => {}
+                Shape::Caption { .. } | Shape::Explain { .. } => {}
             }
+        }
+        // Plain words laid over a confusing message, at least as wide as it.
+        for shape in shapes {
+            let Shape::Explain { over, text } = shape else {
+                continue;
+            };
+            let (work, scale) = monitor_of(*over);
+            let size = 22.0 * scale * text_scale;
+            let pad = 14.0 * scale;
+            let max = (560.0 * scale * text_scale)
+                .max(over.w as f32 - pad * 2.0)
+                .min(work.w as f32 - pad * 4.0);
+            let (Ok(layout), Ok(header)) = (
+                self.text(text, size, false, max),
+                self.text(
+                    "CoMochi \u{00B7} in plain words",
+                    12.0 * scale * text_scale.sqrt(),
+                    true,
+                    max,
+                ),
+            ) else {
+                continue;
+            };
+            let (tw, th) = Self::size_of(&layout);
+            let (_, hh) = Self::size_of(&header);
+            let card = (
+                (tw + pad * 2.0).max(over.w as f32),
+                (th + hh + pad * 2.0 + 2.0 * scale).max(over.h as f32),
+            );
+            let x =
+                (over.x as f32).clamp(work.x as f32 + 4.0, (work.x + work.w) as f32 - card.0 - 4.0);
+            let y =
+                (over.y as f32).clamp(work.y as f32 + 4.0, (work.y + work.h) as f32 - card.1 - 4.0);
+            paints.push(Paint::Card {
+                at: (x, y),
+                size: card,
+                layout,
+                header,
+                scale,
+            });
         }
         for shape in shapes {
             let Shape::Caption { near, text } = shape else {
@@ -466,13 +543,15 @@ impl Painter {
                 match paint {
                     Paint::Dim {
                         monitor,
-                        hole,
+                        holes,
                         scale,
                     } => {
                         let path = self.d2d.CreatePathGeometry()?;
                         let sink = path.Open()?;
+                        // Holes never overlap (see `merge`), so alternate
+                        // filling cuts each one out.
                         sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
-                        for r in [*monitor, *hole] {
+                        for r in std::iter::once(monitor).chain(holes.iter()) {
                             let a = local(r.x as f32, r.y as f32);
                             let b = local((r.x + r.w) as f32, (r.y + r.h) as f32);
                             sink.BeginFigure(a, D2D1_FIGURE_BEGIN_FILLED);
@@ -485,8 +564,15 @@ impl Painter {
                         }
                         sink.Close()?;
                         rt.FillGeometry(&path, &brush(colours.dim)?, None);
-                        let edge = rounded(*hole, area, 12.0 * scale);
-                        rt.DrawRoundedRectangle(&edge, &brush(colours.mark)?, 3.0 * scale, None);
+                        for hole in holes {
+                            let edge = rounded(*hole, area, 12.0 * scale);
+                            rt.DrawRoundedRectangle(
+                                &edge,
+                                &brush(colours.mark)?,
+                                3.0 * scale,
+                                None,
+                            );
+                        }
                     }
                     Paint::Outline { rect, scale } => {
                         let shape = rounded(*rect, area, 10.0 * scale);

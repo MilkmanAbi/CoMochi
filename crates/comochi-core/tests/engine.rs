@@ -45,6 +45,8 @@ struct World {
     /// The person's last click anywhere, and presses on the guide panel.
     last_click: Option<(i32, i32)>,
     presses: Vec<usize>,
+    /// Points the person asked "what's this?" about.
+    asked: Vec<(i32, i32)>,
     shown: u64,
     uac: bool,
 }
@@ -73,6 +75,7 @@ impl Default for World {
             stop_by_key: false,
             last_click: None,
             presses: Vec::new(),
+            asked: Vec::new(),
             shown: 0,
             uac: false,
         }
@@ -220,6 +223,9 @@ impl Platform for Screen {
     fn window(&mut self, id: WindowId) -> Option<WindowInfo> {
         self.info(id)
     }
+    fn window_at(&mut self, (x, y): Point) -> Option<WindowId> {
+        (x >= 0 && y >= 0 && x < 400 && y < 300).then_some(FORM)
+    }
     fn read(&mut self, _: WindowId) -> Result<Reading, String> {
         let w = self.0.borrow();
         let part = |role, name: &str, handle: u32, actions| Node {
@@ -228,6 +234,12 @@ impl Platform for Screen {
             key: handle.to_string(),
             handle: Some(handle),
             actions,
+            rect: Rect {
+                x: 10 + 100 * handle as i32,
+                y: 10,
+                w: 20,
+                h: 10,
+            },
             ..Default::default()
         };
         let mut edit = part(Role::Edit, "Name", 0, Actions::VALUE);
@@ -389,6 +401,17 @@ impl Presenter for Show {
         };
         self.0.borrow_mut().log.push(entry);
         Ok(())
+    }
+    fn lens(&mut self, lens: Option<&comochi_core::present::Lens>) -> Result<(), String> {
+        let entry = match lens {
+            Some(l) => format!("lens {:?} x{}", l.source, l.factor),
+            None => "lens off".into(),
+        };
+        self.0.borrow_mut().log.push(entry);
+        Ok(())
+    }
+    fn questions(&mut self) -> Vec<Point> {
+        std::mem::take(&mut self.0.borrow_mut().asked)
     }
     fn panel_presses(&mut self) -> Vec<usize> {
         std::mem::take(&mut self.0.borrow_mut().presses)
@@ -1393,4 +1416,50 @@ fn the_stop_key_and_a_departing_agent_end_a_guide() {
     rig.log();
     rig.engine.disconnected("m");
     assert!(rig.log().iter().any(|l| l == "panel hidden"));
+}
+
+#[test]
+fn less_to_look_at_bigger_controls_and_plain_words() {
+    let mut rig = Rig::new("plain", allow());
+    rig.ok("apps", json!({}));
+    let text = rig.ok(
+        "assist",
+        json!({"w": 1, "steps": [
+            "focus edit:Name button:Apply",
+            "enlarge Apply 3",
+            "explain button:Apply 'Press this to keep what you typed.'"
+        ]}),
+    );
+    assert!(text.starts_with("ok 3/3"), "{text}");
+    let log = rig.log();
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("lens Some(") && l.ends_with("x3")),
+        "{log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|l| l.contains("Focus") && l.contains("Explain")),
+        "{log:?}"
+    );
+    rig.ok("assist", json!({"w": 1, "steps": ["enlarge off"]}));
+    assert!(rig.log().iter().any(|l| l == "lens off"));
+    // The lens can follow keyboard focus, with no window.
+    rig.ok("assist", json!({"steps": ["enlarge focus 2"]}));
+    assert!(rig.log().iter().any(|l| l == "lens None x2"));
+}
+
+#[test]
+fn what_is_this_reaches_the_next_agent_call() {
+    let mut rig = Rig::new("asked", allow());
+    rig.ok("apps", json!({}));
+    // Over the Apply button.
+    rig.world.borrow_mut().asked.push((115, 15));
+    let reply = rig.ok("apps", json!({}));
+    assert!(
+        reply.contains("what's this?") && reply.contains("2 button") && reply.contains("Apply"),
+        "{reply}"
+    );
+    // Once only.
+    assert!(!rig.ok("apps", json!({})).contains("what's this?"));
 }

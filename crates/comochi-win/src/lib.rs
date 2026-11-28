@@ -29,6 +29,7 @@ pub mod capture;
 pub mod dialog;
 pub mod focus;
 pub mod input;
+pub mod lens;
 pub mod logging;
 pub mod magnify;
 pub mod ocr;

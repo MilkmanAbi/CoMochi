@@ -183,6 +183,10 @@ impl Platform for WindowsPlatform {
     fn capture(&mut self, id: WindowId) -> Result<Shot, String> {
         capture::window(win::handle(id))
     }
+    fn window_at(&mut self, (x, y): Point) -> Option<WindowId> {
+        let window = win::top_level_at(x, y);
+        (!window.is_invalid()).then(|| win::id_of(window))
+    }
     fn read_text(
         &mut self,
         shot: &Shot,

@@ -19,6 +19,9 @@ not only click.
   I'm lost, and a gentle word when they click the wrong thing.
 - **Acts by name** (`click "Save"`, `button:Save`) without reading the window
   first, and reads text from pictures and remote screens with Windows' own OCR.
+- **Makes it easier to see and understand**: one control shown larger beside
+  itself, everything else dimmed, plain words laid over a confusing message,
+  and a "what's this?" key (Ctrl+Alt+H) that asks the agent.
 - **Talks to the person** (`notify`): progress, questions with buttons, "I need
   your help", "only you can do this", as ordinary Windows notifications.
   Stop on one, or Ctrl+Alt+Space at any time, stops the agent.

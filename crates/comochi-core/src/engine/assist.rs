@@ -7,7 +7,8 @@ use crate::model::{Flags, Rect};
 use crate::picture::Picture;
 use crate::platform::{Gesture, InputRules, WindowInfo};
 use crate::policy::Tier;
-use crate::present::{Overlay, Shape};
+use crate::present::{Lens, Overlay, Shape};
+use crate::render::clean;
 use crate::steps::At;
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -221,6 +222,61 @@ impl Engine {
             Help::Clear => {
                 self.overlays.remove(&call.session);
                 *drawn = true;
+                if self.lens.as_deref() == Some(call.session.as_str()) {
+                    self.presenter.lens(None)?;
+                    self.lens = None;
+                }
+            }
+            Help::Explain { spot, text } => {
+                // Never over a password box: it must stay plainly visible.
+                if let (Spot::At(At::Ref(r)), Some((number, _))) = (spot, window) {
+                    let password = self
+                        .session(&call.session)
+                        .memory
+                        .line(*number, *r)
+                        .is_some_and(|l| l.node.flags.has(Flags::PASSWORD));
+                    if password {
+                        return Err("explain never covers a password field".into());
+                    }
+                }
+                let over = self.spot_rect(call, window, *spot)?;
+                self.add_overlay(
+                    call,
+                    window,
+                    Shape::Explain {
+                        over,
+                        text: clean(text, 300),
+                    },
+                );
+                *drawn = true;
+            }
+            Help::Focus(spots) => {
+                let rects = spots
+                    .iter()
+                    .map(|s| self.spot_rect(call, window, *s))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.add_overlay(call, window, Shape::Focus { rects });
+                *drawn = true;
+            }
+            Help::Enlarge { spot, factor } => {
+                if *factor <= 1.0 {
+                    self.presenter.lens(None)?;
+                    self.lens = None;
+                } else {
+                    let source = match spot {
+                        Some(s) => Some(self.spot_rect(call, window, *s)?),
+                        None => None,
+                    };
+                    let (owner, frame) =
+                        window.map_or((None, Rect::default()), |(_, i)| (Some(i.id), i.rect));
+                    self.presenter.lens(Some(&Lens {
+                        source,
+                        window: owner,
+                        frame,
+                        factor: *factor,
+                    }))?;
+                    self.lens = Some(call.session.clone());
+                }
             }
             Help::Zoom { level, spot } => {
                 let centre = match spot {

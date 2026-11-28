@@ -16,6 +16,7 @@ Control). That is normal when the task needs it, and CoMochi has told them. Wait
 const UAC_NOTICE: &str = "Windows is asking for permission (User Account Control). Only you \
 can answer it. If it is for something you asked your assistant to do, choose Yes; if you are \
 not sure why it appeared, choose No.";
+const ASK_NOWHERE: &str = "question: the user pressed \"what's this?\" but not over a window";
 const UAC_ELSEWHERE: &str = "Windows is asking for permission on your assistant's own desktop. \
 Open the CoMochi viewer from the tray to answer it.";
 /// How long an agent's note about a coming permission prompt counts.
@@ -66,6 +67,60 @@ impl Engine {
             self.presenter.dismiss(id);
             self.notices.answer(id, Answer::Dismissed);
         }
+    }
+
+    /// A "what's this?" from the person, for an agent's reply: the control
+    /// under the pointer when they pressed the key.
+    pub(super) fn question_for(&mut self, session: &str, method: &str) -> Option<String> {
+        let now = Instant::now();
+        self.asked
+            .extend(self.presenter.questions().into_iter().map(|p| (p, now)));
+        self.asked
+            .retain(|(_, when)| when.elapsed() < Duration::from_secs(600));
+        if self.asked.is_empty()
+            || session.is_empty()
+            || session == "comochi"
+            || !comochi_proto::method::AGENT.contains(&method)
+        {
+            return None;
+        }
+        let (at, _) = self.asked.remove(0);
+        let Some(window) = self.platform.window_at(at) else {
+            return Some(ASK_NOWHERE.into());
+        };
+        let number = self.windows.number(window);
+        let title = self
+            .platform
+            .window(window)
+            .map(|w| clean(&w.title, 60))
+            .unwrap_or_default();
+        let control = match self.refresh(session, number, window) {
+            Ok(()) => {
+                let memory = &self.session(session).memory;
+                let (x, y) = at;
+                memory
+                    .lines(number)
+                    .iter()
+                    .filter(|l| !l.hidden && !l.node.rect.is_empty())
+                    .filter(|l| {
+                        let r = l.node.rect;
+                        x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
+                    })
+                    .min_by_key(|l| i64::from(l.node.rect.w) * i64::from(l.node.rect.h))
+                    .map(|l| format!("{} {}", l.r, clean(&l.body, 80)))
+            }
+            Err(_) => None,
+        };
+        Some(match control {
+            Some(c) => format!(
+                "question: the user pressed \"what's this?\" on w{number} \"{title}\": {c}. \
+                 Explain it in plain words (assist explain or speak)"
+            ),
+            None => format!(
+                "question: the user pressed \"what's this?\" on w{number} \"{title}\". \
+                 Explain it in plain words (assist explain or speak)"
+            ),
+        })
     }
 
     /// Follows Windows permission prompts. Call every few seconds.

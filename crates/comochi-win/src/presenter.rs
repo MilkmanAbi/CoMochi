@@ -6,7 +6,7 @@ use crate::speech::Voice;
 use crate::{input, overlay, sound, toast};
 use comochi_core::notify::{Notice, Reply};
 use comochi_core::platform::Point;
-use comochi_core::present::{Chime, Colours, Overlay, Panel, Presenter};
+use comochi_core::present::{Chime, Colours, Lens, Overlay, Panel, Presenter};
 use comochi_core::Rect;
 use std::collections::HashSet;
 use std::path::Path;
@@ -84,6 +84,9 @@ impl Presenter for WindowsPresenter {
     fn quiet(&mut self) -> Option<String> {
         toast::quiet().map(str::to_string)
     }
+    fn lens(&mut self, lens: Option<&Lens>) -> Result<(), String> {
+        self.magnifier.lens(lens.cloned())
+    }
     fn panel(&mut self, panel: Option<&Panel>) -> Result<(), String> {
         match panel {
             Some(p) => crate::panel::show(p),
@@ -98,6 +101,9 @@ impl Presenter for WindowsPresenter {
     }
     fn panel_rect(&mut self) -> Option<Rect> {
         crate::panel::rect()
+    }
+    fn questions(&mut self) -> Vec<Point> {
+        toast::questions()
     }
     fn last_click(&mut self, since: Instant) -> Option<Point> {
         input::start();

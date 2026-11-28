@@ -23,7 +23,12 @@ whole window; give the window as `w`.
 | `arrow 5 ['caption']` | Arrow from wherever there is room, caption at its tail |
 | `spotlight 5 ['caption']` | Dim the rest of the screen |
 | `label 5 'text'` | A caption next to it |
-| `clear` | Remove your marks |
+| `explain 5 'plain words'` | Plain words laid over a confusing message, marked "CoMochi · in plain words"; never over a password box |
+| `focus 3 5 [...]` | Dim everything except these controls (up to 8) |
+| `enlarge 5 [3]` | That control shown larger, live, beside itself (1.5 to 6 times; default 2.5) |
+| `enlarge focus [3]` | The enlarged view follows the text cursor or the focused control |
+| `enlarge off` | Remove the enlarged view |
+| `clear` | Remove your marks and the enlarged view |
 | `zoom 2 [5]`, `zoom 1` | Magnify the whole screen, centred on a target; back to normal |
 | `colors invert\|grayscale\|contrast\|normal` | Full-screen colour filter |
 | `speak 'text'` | Say it aloud |
@@ -57,6 +62,21 @@ the action ends.
 CoMochi will not zoom over Windows Magnifier, and will not change colours while
 another program (Windows' own colour filters, Backdrop) has them changed.
 Captions grow with the Windows text size setting.
+
+### Enlarging one thing instead of the whole screen
+
+`zoom` magnifies everything, and the person then has to move around the
+magnified screen. `enlarge` leaves the screen as it is and shows just one
+control, or the text being typed, larger right beside it, live: it changes as
+the control does. It never covers the control, follows its window, hides while
+the window is minimised, and is click-through.
+
+### "What's this?"
+
+Ctrl+Alt+H asks the agent about whatever is under the pointer. A notification
+says the question was passed on; the next agent to call CoMochi gets the
+control in its reply and is asked to explain it in plain words, for example
+with `explain`. With no agent working, the question waits up to ten minutes.
 
 ## guide
 

@@ -150,8 +150,15 @@ fn placed(overlays: &[Overlay]) -> Vec<Shape> {
                     target: shift(*target),
                 },
                 Shape::Spotlight { rect } => Shape::Spotlight { rect: shift(*rect) },
+                Shape::Focus { rects } => Shape::Focus {
+                    rects: rects.iter().map(|r| shift(*r)).collect(),
+                },
                 Shape::Caption { near, text } => Shape::Caption {
                     near: shift(*near),
+                    text: text.clone(),
+                },
+                Shape::Explain { over, text } => Shape::Explain {
+                    over: shift(*over),
                     text: text.clone(),
                 },
             })

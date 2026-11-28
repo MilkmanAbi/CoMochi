@@ -14,7 +14,7 @@
 use crate::process;
 use comochi_core::model::Rect;
 use comochi_core::platform::Point;
-use comochi_core::present::Colours;
+use comochi_core::present::{Colours, Lens};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -65,6 +65,7 @@ enum Order {
     Zoom(f64, Option<Point>, Sender<Result<(), String>>),
     Colours(Colours, Sender<Result<(), String>>),
     Fit(Rect, Sender<View>),
+    Lens(Option<Lens>, Sender<Result<(), String>>),
     Reset(Sender<()>),
 }
 
@@ -145,6 +146,10 @@ impl Magnifier {
             ask(Order::Reset);
         }
     }
+
+    pub fn lens(&mut self, lens: Option<Lens>) -> Result<(), String> {
+        ask(|tx| Order::Lens(lens, tx)).unwrap_or(Err("the magnifier stopped".into()))
+    }
 }
 
 fn screen() -> (i32, i32) {
@@ -162,6 +167,7 @@ struct State {
     held_until: Instant,
     last_cursor: Point,
     last_caret: Option<Rect>,
+    lens: Option<crate::lens::Shown>,
 }
 
 impl State {
@@ -176,7 +182,7 @@ impl State {
     }
 
     fn stop_if_idle(&mut self) {
-        if self.started && self.level <= 1.0 && !self.tinted {
+        if self.started && self.level <= 1.0 && !self.tinted && self.lens.is_none() {
             unsafe {
                 let _ = MagUninitialize();
             }
@@ -357,7 +363,22 @@ impl State {
         Ok(())
     }
 
+    fn set_lens(&mut self, lens: Option<Lens>) -> Result<(), String> {
+        if let Some(old) = self.lens.take() {
+            old.close();
+        }
+        if let Some(lens) = lens {
+            self.start()?;
+            self.lens = Some(crate::lens::open(lens)?);
+        }
+        self.stop_if_idle();
+        Ok(())
+    }
+
     fn reset(&mut self) {
+        if let Some(old) = self.lens.take() {
+            old.close();
+        }
         if self.level > 1.0 {
             let _ = self.zoom(1.0, None);
         }
@@ -463,6 +484,7 @@ fn run(orders: Receiver<Order>) {
         held_until: Instant::now(),
         last_cursor: cursor(),
         last_caret: None,
+        lens: None,
     };
     loop {
         match orders.recv_timeout(FOLLOW) {
@@ -475,14 +497,36 @@ fn run(orders: Receiver<Order>) {
             Ok(Order::Fit(area, reply)) => {
                 let _ = reply.send(state.fit(area));
             }
+            Ok(Order::Lens(lens, reply)) => {
+                let _ = reply.send(state.set_lens(lens));
+            }
             Ok(Order::Reset(reply)) => {
                 state.reset();
                 let _ = reply.send(());
             }
-            Err(RecvTimeoutError::Timeout) => state.follow(),
+            Err(RecvTimeoutError::Timeout) => {
+                state.follow();
+                if let Some(lens) = state.lens.as_mut() {
+                    lens.update(caret());
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 state.reset();
                 return;
+            }
+        }
+        unsafe {
+            let mut message = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+            while windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                &mut message,
+                None,
+                0,
+                0,
+                windows::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+            )
+            .as_bool()
+            {
+                windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&message);
             }
         }
     }
