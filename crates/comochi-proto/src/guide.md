@@ -19,6 +19,7 @@ and as `mochictl` commands; their output is identical.
 ```
 click 3                    click element 3
 click 3 right              right click
+click 3 left 2             double click
 click @120,80              click that pixel of your last screenshot
 type 4 'hello world'       insert text at the cursor of element 4
 type 'text'                type into whatever has focus
@@ -26,6 +27,7 @@ set 4 'value'              replace a field's value
 key ctrl+s                 a key or shortcut (enter, tab, esc, f5, alt+f4 ...)
 scroll 7 down 2            two pages
 invoke 5 expand            invoke | toggle | select | expand | collapse | focus
+invoke 5 show              scroll it into view
 wait idle                  until the app stops changing
 wait text 'Saved' 10       until text appears (seconds)
 wait gone 12               until element 12 disappears
@@ -46,6 +48,14 @@ mochictl look 1 --marks
 
 In a reply, `+` marks new lines, `~` changed, `-` removed; `hidden` lines sit
 behind a dialog and `back` means they returned.
+
+## Web browsers and similar apps
+
+Page content appears like any other window. Navigate with `key ctrl+l`, `type
+'address'`, `key enter`, then `wait text '...'` for something only the new page
+has, and `wait idle`. Search long pages with `--q` and open a table row or section
+with `--at`; no scrolling is needed to read them. If a box ignores `set`, as some
+of a browser's own boxes do, click it, `key ctrl+a`, then `type`.
 
 ## Modes: choose from what the user says
 

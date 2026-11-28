@@ -155,6 +155,20 @@ pub fn press(element: &IUIAutomationElement, window: HWND, rules: InputRules) ->
     click_element(element, window, Button::Left, 1, rules)
 }
 
+/// Asks the app to scroll an element into view. False if it cannot.
+fn scroll_into_view(element: &IUIAutomationElement) -> bool {
+    let Some(p) = pattern::<IUIAutomationScrollItemPattern>(element, UIA_ScrollItemPatternId)
+    else {
+        return false;
+    };
+    let scrolled = unsafe { p.ScrollIntoView() }.is_ok();
+    if scrolled {
+        // Scrolling is often animated.
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    scrolled
+}
+
 /// A pointer click at the middle of an element.
 pub fn click_element(
     element: &IUIAutomationElement,
@@ -163,6 +177,10 @@ pub fn click_element(
     count: u32,
     rules: InputRules,
 ) -> Acted {
+    // A pointer can only reach what is in view.
+    if unsafe { element.CurrentIsOffscreen() }.is_ok_and(|b| b.as_bool()) {
+        scroll_into_view(element);
+    }
     let (x, y) = centre(element)?;
     click_at(window, x, y, button, count, rules)
 }
@@ -404,6 +422,13 @@ pub fn invoke(
                 detached(p, "collapse", |p| unsafe { p.Collapse() })
             }
         }
+        "show" => {
+            if scroll_into_view(element) {
+                Ok("shown")
+            } else {
+                Err(unsupported())
+            }
+        }
         "focus" => {
             if !rules.real_input {
                 return Err(Refusal::new(
@@ -417,7 +442,7 @@ pub fn invoke(
         }
         _ => Err(Refusal::new(
             "bad_action",
-            "actions: invoke toggle select expand collapse focus",
+            "actions: invoke toggle select expand collapse show focus",
         )),
     }
 }

@@ -504,3 +504,83 @@ fn deltas_replay_to_the_same_state() {
         }
     }
 }
+
+#[test]
+fn link_addresses_are_shown_only_for_the_link_asked_about() {
+    let mut link = button("Rice", "2");
+    link.role = Role::Link;
+    link.value = Some("https://example.org/a/very/long/address".into());
+    let root = window(vec![link]);
+    let mut m = Memory::new(7);
+    let o = m.observe(W, "w1", &root, &Query::default());
+    assert!(o.text.contains("link \"Rice\""), "{}", o.text);
+    assert!(!o.text.contains("example.org"), "{}", o.text);
+    let r = ref_of(&o.text, "Rice");
+    let asked = m.observe(
+        W,
+        "w1",
+        &root,
+        &Query {
+            at: Some(r),
+            ..Default::default()
+        },
+    );
+    assert!(
+        asked
+            .text
+            .contains("->https://example.org/a/very/long/address"),
+        "{}",
+        asked.text
+    );
+    // A link with no name has only its address to go by.
+    let mut nameless = button("", "3");
+    nameless.role = Role::Link;
+    nameless.value = Some("https://example.org/picture".into());
+    let other = Memory::new(8).observe(W, "w1", &window(vec![nameless]), &Query::default());
+    assert!(other.text.contains("example.org/picture"), "{}", other.text);
+    // Searching still finds it by its address.
+    let found = m.observe(
+        W,
+        "w1",
+        &root,
+        &Query {
+            q: Some("very/long".into()),
+            ..Default::default()
+        },
+    );
+    assert!(found.text.contains("link \"Rice\""), "{}", found.text);
+}
+
+#[test]
+fn sentences_split_into_pieces_are_joined_even_off_screen() {
+    let away = |mut node: Node| {
+        node.flags = Flags::OFFSCREEN;
+        node
+    };
+    let mut section = node(
+        Role::Group,
+        "Nutrition",
+        "g",
+        vec![
+            away(text("A serving of", "1")),
+            away(text("44 g", "2")),
+            away(text("has 96 calories.", "3")),
+        ],
+    );
+    section.flags = Flags::OFFSCREEN;
+    let root = window(vec![section]);
+    let o = Memory::new(7).observe(
+        W,
+        "w1",
+        &root,
+        &Query {
+            q: Some("calories".into()),
+            ..Default::default()
+        },
+    );
+    assert!(
+        o.text.contains("\"A serving of 44 g has 96 calories.\""),
+        "{}",
+        o.text
+    );
+}

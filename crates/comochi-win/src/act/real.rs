@@ -97,6 +97,13 @@ fn move_to(x: i32, y: i32) -> Result<(), Refusal> {
 /// Moves to a point of `window` and confirms the window is what lies there.
 fn aim(window: HWND, x: i32, y: i32) -> Result<(), Refusal> {
     ensure_front(window)?;
+    let r = win::frame_rect(window);
+    if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h {
+        return Err(Refusal::new(
+            "outside",
+            "that is not in view; scroll to it first",
+        ));
+    }
     if !win::belongs_to(win::top_level_at(x, y), window) {
         return Err(Refusal::new("covered", "another window is over that point"));
     }

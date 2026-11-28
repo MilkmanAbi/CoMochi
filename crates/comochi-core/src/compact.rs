@@ -3,7 +3,8 @@
 
 use crate::model::{Actions, Flags, Node, Role};
 
-const MERGED_TEXT_LIMIT: usize = 200;
+/// Adjacent pieces of text are joined up to this length.
+pub const MERGED_TEXT_LIMIT: usize = 200;
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -185,7 +186,8 @@ fn is_plain_text(item: &Item) -> bool {
         && item.children.is_empty()
         && item.node.value.is_none()
         && !item.node.actions.any()
-        && !item.node.flags.any()
+        // Being off-screen is no reason to keep a sentence in pieces.
+        && item.node.flags.0 & !Flags::OFFSCREEN.0 == 0
         && !item.node.name.is_empty()
 }
 
@@ -195,6 +197,7 @@ fn merge_text(kids: &mut Vec<Item>) {
         if let Some(prev) = out.last_mut() {
             if is_plain_text(prev)
                 && is_plain_text(&kid)
+                && prev.node.flags == kid.node.flags
                 && prev.node.name != kid.node.name
                 && prev.node.name.len() + kid.node.name.len() < MERGED_TEXT_LIMIT
             {

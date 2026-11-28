@@ -1,6 +1,6 @@
 //! One line per element: flattening, text formatting and budget selection.
 
-use crate::compact::{contains_modal, Item};
+use crate::compact::{contains_modal, Item, MERGED_TEXT_LIMIT};
 use crate::model::{Actions, Flags, Node, Role};
 use crate::refs::{Identity, RefTable};
 use std::collections::hash_map::DefaultHasher;
@@ -160,10 +160,28 @@ pub fn clean(text: &str, limit: usize) -> String {
     out
 }
 
+/// The address of a named link. It is long, rarely needed and the name already
+/// identifies the link, so it is shown only when that link is asked for. A link
+/// with no name keeps it, having nothing else to be known by.
+pub fn link_target(node: &Node) -> Option<&str> {
+    let value = node.value.as_deref()?;
+    let address = value.contains("://")
+        || ["mailto:", "javascript:", "tel:", "data:"]
+            .iter()
+            .any(|scheme| value.starts_with(scheme));
+    (node.role == Role::Link && address && !node.name.trim().is_empty()).then_some(value)
+}
+
 fn body(item: &Item) -> String {
     let n = &item.node;
     let mut s = String::from(n.role.label());
-    let name = clean(&n.name, NAME_LIMIT);
+    // Text is the content itself, so it gets room; other names only identify.
+    let limit = if n.role == Role::Text {
+        MERGED_TEXT_LIMIT
+    } else {
+        NAME_LIMIT
+    };
+    let name = clean(&n.name, limit);
     if !name.is_empty() {
         let _ = write!(s, " \"{name}\"");
     }
@@ -172,7 +190,7 @@ fn body(item: &Item) -> String {
             if !value.is_empty() {
                 s.push_str(" =•••");
             }
-        } else if *value != n.name {
+        } else if *value != n.name && link_target(n).is_none() {
             let focused_text =
                 n.flags.has(Flags::FOCUSED) && matches!(n.role, Role::Edit | Role::Document);
             let limit = if focused_text {

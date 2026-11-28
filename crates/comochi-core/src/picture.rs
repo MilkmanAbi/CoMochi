@@ -40,6 +40,16 @@ pub fn render(
         .filter(|i| i.width() > 0 && i.height() > 0)
         .ok_or("capture had an unexpected size")?;
     if let Some(r) = crop {
+        let seen = r.x < origin.0 + image.width() as i32
+            && r.y < origin.1 + image.height() as i32
+            && r.x + r.w > origin.0
+            && r.y + r.h > origin.1
+            && !r.is_empty();
+        if !seen {
+            return Err(
+                "off_screen: that element is not in view; use `invoke <ref> show` first".into(),
+            );
+        }
         let x = (r.x - origin.0 - 4).clamp(0, image.width() as i32 - 1);
         let y = (r.y - origin.1 - 4).clamp(0, image.height() as i32 - 1);
         let w = ((r.w + 8).max(1) as u32).min(image.width() - x as u32);
@@ -153,6 +163,38 @@ fn mark(
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shot() -> Shot {
+        Shot {
+            width: 100,
+            height: 80,
+            rgb: vec![200; 100 * 80 * 3],
+            origin: (10, 10),
+        }
+    }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> Option<Rect> {
+        Some(Rect { x, y, w, h })
+    }
+
+    #[test]
+    fn cropping_to_something_out_of_view_is_refused() {
+        let visible = render(shot(), rect(20, 20, 30, 10), 768, &[]).unwrap();
+        assert_eq!((visible.width, visible.height), (38, 18));
+        for gone in [
+            rect(20, 500, 30, 10),
+            rect(-200, 20, 30, 10),
+            rect(20, 20, 0, 0),
+        ] {
+            let error = render(shot(), gone, 768, &[]).err().expect("refused");
+            assert!(error.starts_with("off_screen"), "{error}");
         }
     }
 }

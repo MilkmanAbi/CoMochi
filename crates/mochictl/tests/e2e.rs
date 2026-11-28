@@ -480,6 +480,16 @@ fn mcp_drives_the_test_app_without_taking_focus() {
         "outside",
     );
 
+    // Something scrolled out of view cannot be pictured until it is shown.
+    let hidden = mcp.ok("state", json!({"w": w, "q": "row 40"}));
+    let row = find(&hidden, "\"row 40\"");
+    mcp.refused("look", json!({"w": w, "at": row}), "off_screen");
+    let shown = mcp.ok("act", json!({"w": w, "steps": [["invoke", row, "show"]]}));
+    assert!(shown.starts_with("ok 1/1 shown"), "{shown}");
+    let (text, error, _) = mcp.call("look", json!({"w": w, "at": row}));
+    assert!(!error, "{text}");
+    fixture.assert_not_foreground("scrolling a row into view");
+
     // Closing is reported, and the window is gone afterwards.
     let closed = mcp.ok("act", json!({"w": w, "steps": [["key", "alt+f4"]]}));
     assert!(closed.contains("window closed"), "{closed}");

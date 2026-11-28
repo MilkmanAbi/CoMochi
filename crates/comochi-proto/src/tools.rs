@@ -40,7 +40,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "act",
-            "description": "Run steps in order, stop at the first failure, return what changed. Steps: \"click 3\", \"click @120,80 right\", \"type 4 'text'\", \"set 4 'value'\", \"key ctrl+s\", \"scroll 7 down 2\", \"invoke 5 expand\", \"wait idle|text 'x'|gone 3 [secs]\". @x,y are pixels of the last look.",
+            "description": "Run steps in order, stop at the first failure, return what changed. Steps: \"click 3\", \"click @120,80 right\", \"type 4 'text'\", \"set 4 'value'\", \"key ctrl+s\", \"scroll 7 down 2\", \"click 3 left 2\" (double), \"invoke 5 expand|show\", \"wait idle|text 'x'|gone 3 [secs]\". @x,y are pixels of the last look.",
             "inputSchema": {"type": "object", "properties": {
                 "w": w,
                 "steps": {"type": "array", "items": {}},

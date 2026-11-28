@@ -33,7 +33,8 @@ Window numbers (`w1`, `w2`, ...) stay the same while the daemon runs.
 | `at` | Only this element and what is inside it |
 | `budget` | Rough token limit, 100 to 8000 (default 1200) |
 
-Lines are `ref role "name" ="value" flags`, indented by nesting. In a delta, `+`
+Lines are `ref role "name" ="value" flags`, indented by nesting. The address of
+a named link is left out; `at` on the link shows it after `->`. In a delta, `+`
 is new, `~` changed, `-` removed, `hidden` is behind a dialog and `back` is
 visible again. If `since` names a version that is no longer held, the full state
 is sent and says so.
@@ -68,7 +69,7 @@ choose it); only the latest 20 are kept.
 | `set 4 'value'` | `["set", 4, "value"]` |
 | `key ctrl+s` | `["key", "ctrl+s"]` |
 | `scroll 7 down 2` | `["scroll", 7, "down", 2]` |
-| `invoke 5 expand` | `["invoke", 5, "expand"]` |
+| `invoke 5 expand` | `["invoke", 5, "expand"]` (or `invoke`, `toggle`, `select`, `collapse`, `show`, `focus`) |
 | `wait idle 5` | `["wait", "idle", 5]` |
 | `wait text 'Saved' 10` | `["wait", "text", "Saved", 10]` |
 | `wait gone 12` | `["wait", "gone", 12]` |
@@ -122,6 +123,7 @@ The text starts with, or contains, one of these words.
 | `disabled`, `readonly`, `unsupported` | The element cannot do that |
 | `timeout`, `gone` | Ran out of time, or the window disappeared |
 | `no_picture`, `outside`, `no_area` | A pixel click without a picture or outside the window; nothing to click |
+| `off_screen` | `look` was asked to crop to something out of view |
 | `bad_key`, `bad_value`, `bad_action` | The step names something that does not exist |
 | `blocked`, `failed`, `interrupted` | Windows or the app did not accept it |
 | `closed` | The separate desktop is not open |

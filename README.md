@@ -116,9 +116,11 @@ to misbehave.
 
 ## Limits
 
-- Tried on classic Win32 controls (the included test app). WPF, WinUI, Electron
-  and browser content are **not yet tested**. Use a browser automation tool for
-  web pages.
+- Tried on classic Win32 controls (the included test app) and on web pages in
+  Microsoft Edge. WPF, WinUI and Electron apps are **not yet tested**.
+- There is no drag step, and no scrolling at a pixel position, so maps, drawing
+  surfaces and drag-and-drop are only partly usable.
+- A very large page is read up to 4000 elements and marked `(tree truncated)`.
 - Stopping with Esc, pausing when you touch the machine in hands-off mode, and
   the tray menu have **not been tried by hand** yet.
 - Background mode is the most restricted: many apps ignore input sent to

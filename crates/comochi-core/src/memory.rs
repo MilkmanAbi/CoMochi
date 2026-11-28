@@ -455,6 +455,11 @@ fn find(header: &str, id: &str, lines: &[Line], query: &Query) -> Observation {
     for line in lines.iter().filter(|l| chosen.contains(&l.r)) {
         text.push('\n');
         text.push_str(&line.text());
+        if query.at == Some(line.r) {
+            if let Some(target) = render::link_target(&line.node) {
+                let _ = write!(text, " ->{}", render::clean(target, 600));
+            }
+        }
         printed.push((line.r, line.body.clone()));
     }
     if hits.is_empty() {

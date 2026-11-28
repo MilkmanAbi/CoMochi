@@ -126,6 +126,20 @@ impl Walker {
             let modal = menu || blocked;
             if walk.native.contains(&id) {
                 // UI Automation already lists most owned dialogs as children.
+                // Some toolkits (Chromium menus and bars) list the window but
+                // not what is in it, so that is read from the window itself.
+                if find_window(&mut root, &walk.elements, id)
+                    .is_some_and(|node| node.children.is_empty())
+                {
+                    if let Ok(element) = self.element(popup) {
+                        let read = walk.node(&element, 1);
+                        if let Some(node) = find_window(&mut root, &walk.elements, id) {
+                            if !read.children.is_empty() {
+                                node.children = read.children;
+                            }
+                        }
+                    }
+                }
                 if modal {
                     mark_modal(&mut root, &walk.elements, id);
                 }
@@ -145,18 +159,32 @@ impl Walker {
     }
 }
 
-fn mark_modal(node: &mut Node, elements: &[IUIAutomationElement], id: isize) {
-    for child in &mut node.children {
-        let matches = child
-            .handle
+/// The element that stands for a native window.
+fn find_window<'a>(
+    node: &'a mut Node,
+    elements: &[IUIAutomationElement],
+    id: isize,
+) -> Option<&'a mut Node> {
+    let stands_for = |node: &Node| {
+        node.handle
             .and_then(|h| elements.get(h as usize))
             .and_then(|e| unsafe { e.CachedNativeWindowHandle() }.ok())
-            .is_some_and(|h| h.0 as isize == id);
-        if matches {
-            child.flags.set(Flags::MODAL, true);
-        } else {
-            mark_modal(child, elements, id);
+            .is_some_and(|h| h.0 as isize == id)
+    };
+    for child in &mut node.children {
+        if stands_for(child) {
+            return Some(child);
         }
+        if let Some(found) = find_window(child, elements, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn mark_modal(node: &mut Node, elements: &[IUIAutomationElement], id: isize) {
+    if let Some(found) = find_window(node, elements, id) {
+        found.flags.set(Flags::MODAL, true);
     }
 }
 
