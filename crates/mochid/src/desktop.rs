@@ -27,6 +27,12 @@ const SIGN_IN: Duration = Duration::from_secs(600);
 /// How long the viewer may take to appear, and the worker to answer.
 const VIEWER_START: Duration = Duration::from_secs(20);
 const WORKER_START: Duration = Duration::from_secs(40);
+/// A worker that never started is started again after this long, this many
+/// times in all: the first start can be lost while signing in finishes.
+const WORKER_RETRY: Duration = Duration::from_secs(10);
+const WORKER_TRIES: u32 = 5;
+/// The desktop's shell has been up this long before the worker is started.
+const SHELL_SETTLE: Duration = Duration::from_secs(4);
 /// A lost viewer is reopened at most this often.
 const VIEWER_RETRY: Duration = Duration::from_secs(30);
 /// A call waits this long for a desktop that is nearly ready.
@@ -43,7 +49,12 @@ enum State {
     },
     Opening {
         since: Instant,
+        /// When the worker was last started.
         worker: Option<Instant>,
+        /// When the desktop's shell was first seen running.
+        shell: Option<Instant>,
+        /// Times the worker has been started.
+        tries: u32,
     },
     Ready(Client),
 }
@@ -110,6 +121,8 @@ impl Desktop {
         self.state = State::Opening {
             since: Instant::now(),
             worker: None,
+            shell: None,
+            tries: 0,
         };
     }
 
@@ -156,8 +169,13 @@ impl Desktop {
                     Err(TryRecvError::Disconnected) => self.closed("the administrator step failed"),
                 }
             }
-            State::Opening { since, worker } => {
-                let (since, worker) = (*since, *worker);
+            State::Opening {
+                since,
+                worker,
+                shell,
+                tries,
+            } => {
+                let (since, worker, shell, tries) = (*since, *worker, *shell, *tries);
                 let Some(child) = session::child() else {
                     let late = self.viewer_started.elapsed() > VIEWER_START;
                     if late && self.viewer_window().is_none() {
@@ -173,32 +191,63 @@ impl Desktop {
                 if !session::shell_running(child) {
                     if since.elapsed() > SIGN_IN {
                         self.closed("the desktop did not finish starting");
+                    } else if let State::Opening { shell, .. } = &mut self.state {
+                        *shell = None;
                     }
                     return;
                 }
-                match worker {
-                    None => match self.start_worker(child) {
-                        Ok(()) => {
-                            self.state = State::Opening {
-                                since,
-                                worker: Some(Instant::now()),
-                            }
+                // The shell appears while signing in is still going on; a
+                // program started that early may never run.
+                let shell_up = match shell {
+                    Some(seen) => seen,
+                    None => {
+                        if let State::Opening { shell, .. } = &mut self.state {
+                            *shell = Some(Instant::now());
                         }
-                        Err(e) => self.closed(e),
-                    },
-                    Some(started) => {
-                        let name = comochi_ipc::worker_pipe(&self.pipe);
-                        match Client::connect(&name, "daemon", Duration::ZERO) {
-                            Ok(client) => {
-                                self.hellos.clear();
-                                self.state = State::Ready(client);
+                        return;
+                    }
+                };
+                if shell_up.elapsed() < SHELL_SETTLE {
+                    return;
+                }
+                let name = comochi_ipc::worker_pipe(&self.pipe);
+                if let Some(started) = worker {
+                    match Client::connect(&name, "daemon", Duration::ZERO) {
+                        Ok(client) => {
+                            self.hellos.clear();
+                            self.state = State::Ready(client);
+                            return;
+                        }
+                        Err(e) => {
+                            // Still starting: a worker process is there.
+                            let alive = session::running_in(child, "mochid.exe");
+                            let late =
+                                started.elapsed() > if alive { WORKER_START } else { WORKER_RETRY };
+                            if !late {
+                                return;
                             }
-                            Err(e) if started.elapsed() > WORKER_START => {
-                                self.closed(format!("the worker did not answer: {e}"))
+                            if tries >= WORKER_TRIES || since.elapsed() > SIGN_IN {
+                                self.closed(format!(
+                                    "the worker did not answer after {tries} tries: {e}"
+                                ));
+                                return;
                             }
-                            Err(_) => {}
+                            eprintln!(
+                                "mochid: separate desktop: worker not up after try {tries}, starting it again"
+                            );
                         }
                     }
+                }
+                match self.start_worker(child) {
+                    Ok(()) => {
+                        self.state = State::Opening {
+                            since,
+                            worker: Some(Instant::now()),
+                            shell: Some(shell_up),
+                            tries: tries + 1,
+                        }
+                    }
+                    Err(e) => self.closed(e),
                 }
             }
             State::Ready(_) => {
@@ -242,6 +291,50 @@ impl Desktop {
                 None => "ending".into(),
             },
         }
+    }
+}
+
+/// CoMochi's own windows, which come and go on their own.
+const OWN_APPS: [&str; 3] = ["mochid.exe", "mochictl.exe", "comochi-desktop.exe"];
+/// How long an app handed a launch may take to show its window here.
+const HANDOVER_WAIT: Duration = Duration::from_millis(2500);
+
+/// Windows on the person's own desktop: app and title by window.
+fn own_windows() -> HashMap<i64, (String, String)> {
+    comochi_win::win::list()
+        .into_iter()
+        .filter(|w| !OWN_APPS.contains(&w.app.as_str()))
+        .map(|w| (w.id, (w.app, w.title)))
+        .collect()
+}
+
+/// Apps that opened a window on the person's desktop since `before`, or (for
+/// the app just launched) changed one, as a tab added to a browser does.
+/// With `wait`, gives a launch handed over a moment to show up.
+fn escapes(
+    before: &HashMap<i64, (String, String)>,
+    launched: Option<&str>,
+    wait: bool,
+) -> Vec<String> {
+    let start = Instant::now();
+    loop {
+        let mut apps: Vec<String> = Vec::new();
+        for (id, (app, title)) in own_windows() {
+            let opened = !before.contains_key(&id);
+            let changed = launched == Some(app.as_str())
+                && before.get(&id).is_some_and(|(_, old)| *old != title);
+            if (opened || changed) && !apps.contains(&app) {
+                apps.push(app);
+            }
+        }
+        if !apps.is_empty() || !wait || start.elapsed() >= HANDOVER_WAIT {
+            apps.sort();
+            return apps
+                .into_iter()
+                .map(|a| a.trim_end_matches(".exe").to_string())
+                .collect();
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
 }
 
@@ -344,6 +437,14 @@ impl SeparateDesktop for Desktop {
                 )
             }
         };
+        // Something done over there (a launch, a link, a file) can be handed to
+        // an app that runs once per user, which then opens over here.
+        let launched = (request.method == method::APPS)
+            .then(|| request.params["open"].as_str())
+            .flatten()
+            .map(comochi_core::policy::normalize);
+        let watched = request.method == method::ACT || launched.is_some();
+        let before = watched.then(own_windows);
         let result = (|| {
             if self.hellos.get(&request.session) != Some(hello) {
                 client.forward(&Request {
@@ -365,6 +466,24 @@ impl SeparateDesktop for Desktop {
                         "the dialog is in the separate desktop window",
                     ));
                 }
+                if let Some(before) = before {
+                    // A launch that showed no window over there may still be
+                    // showing up over here.
+                    let no_window = response.joined_text().starts_with("started, but");
+                    let apps = escapes(&before, launched.as_deref(), no_window);
+                    if !apps.is_empty() {
+                        eprintln!(
+                            "mochid: separate desktop: escaped to the user's desktop: {apps:?}"
+                        );
+                        response.content.push(comochi_proto::Content::text(format!(
+                            "warning: while this ran, {} opened or changed on the user's own \
+                             desktop, not this one. If this call caused it (a launch, a link, a \
+                             file), it escaped the separate desktop; you cannot see or use it \
+                             from here, so tell the user",
+                            apps.join(", ")
+                        )));
+                    }
+                }
                 response
             }
             Err(e) => {
@@ -373,6 +492,8 @@ impl SeparateDesktop for Desktop {
                 self.state = State::Opening {
                     since: Instant::now(),
                     worker: None,
+                    shell: None,
+                    tries: 0,
                 };
                 Response::error(request.id, format!("separate desktop: {e}"))
             }

@@ -139,8 +139,56 @@ pub fn run_elevated(program: &Path, argument: &str) -> Result<(), String> {
     }
 }
 
+/// Whether a program with this executable name runs in another session than
+/// this process's (seen from the separate desktop: the person's own desktop).
+pub fn running_in_other_session(exe: &str) -> bool {
+    let Some(mine) = of(std::process::id()) else {
+        return false;
+    };
+    any_process(exe, |session| session != mine && session != 0)
+}
+
+/// Whether a program with this executable name runs in `session`.
+pub fn running_in(session: u32, exe: &str) -> bool {
+    any_process(exe, |s| s == session)
+}
+
+/// Whether a process with this executable name runs in a session `wanted`
+/// accepts.
+fn any_process(exe: &str, wanted: impl Fn(u32) -> bool) -> bool {
+    let mut found = false;
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let length = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..length]);
+                if name.eq_ignore_ascii_case(exe) && of(entry.th32ProcessID).is_some_and(&wanted) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    found
+}
+
 /// Quotes one argument the way Windows programs split command lines.
-fn quoted(argument: &str) -> String {
+pub(crate) fn quoted(argument: &str) -> String {
     if !argument.is_empty() && !argument.contains([' ', '\t', '"']) {
         return argument.to_string();
     }

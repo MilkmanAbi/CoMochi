@@ -54,8 +54,21 @@ impl Elements for UiaElements {
     fn press(&self, handle: u32, rules: InputRules) -> Acted {
         act::press(self.get(handle)?, self.window, rules)
     }
-    fn click(&self, handle: u32, button: Button, count: u32, rules: InputRules) -> Acted {
-        act::click_element(self.get(handle)?, self.window, button, count, rules)
+    fn click(
+        &self,
+        handle: u32,
+        button: Button,
+        count: u32,
+        with: Modifiers,
+        rules: InputRules,
+    ) -> Acted {
+        act::click_element(self.get(handle)?, self.window, button, count, with, rules)
+    }
+    fn show(&self, handle: u32, rules: InputRules) -> Acted {
+        act::show(self.get(handle)?, self.window, rules)
+    }
+    fn select_text(&self, from: u32, to: u32) -> Acted {
+        act::select_text(self.get(from)?, self.get(to)?)
     }
     fn set_value(&self, handle: u32, value: &str) -> Acted {
         act::set_value(self.get(handle)?, value)
@@ -170,9 +183,10 @@ impl Platform for WindowsPlatform {
         y: i32,
         button: Button,
         count: u32,
+        with: Modifiers,
         rules: InputRules,
     ) -> Acted {
-        act::click_at(win::handle(id), x, y, button, count, rules)
+        act::click_at(win::handle(id), x, y, button, count, with, rules)
     }
     fn key(&mut self, id: WindowId, combo: &str, rules: InputRules) -> Acted {
         act::key(self.walker.automation(), win::handle(id), combo, rules)
@@ -182,6 +196,9 @@ impl Platform for WindowsPlatform {
     }
     fn capture(&mut self, id: WindowId) -> Result<Shot, String> {
         capture::window(win::handle(id))
+    }
+    fn wait_unchanged(&mut self, id: WindowId, timing: Settle) -> bool {
+        capture::wait_unchanged(win::handle(id), timing)
     }
     fn window_at(&mut self, (x, y): Point) -> Option<WindowId> {
         let window = win::top_level_at(x, y);
@@ -193,8 +210,16 @@ impl Platform for WindowsPlatform {
     ) -> Result<Vec<(String, comochi_core::model::Rect)>, String> {
         crate::ocr::read(shot)
     }
-    fn launch(&mut self, program: &str) -> Result<(), String> {
-        win::launch(program)
+    fn launch(
+        &mut self,
+        program: &str,
+        args: &[String],
+        profile: Option<&std::path::Path>,
+    ) -> Result<(), String> {
+        win::launch(program, args, profile)
+    }
+    fn running_elsewhere(&mut self, app: &str) -> bool {
+        crate::session::running_in_other_session(app)
     }
     fn watch(&mut self, pid: u32) -> Box<dyn Watch> {
         Box::new(settle::Watch::new(pid))

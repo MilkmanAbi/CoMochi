@@ -5,7 +5,8 @@ and as `mochictl` commands; their output is identical.
 
 ## The loop
 
-1. `apps` lists windows as `w1`, `w2`, ... (`apps --open notepad` starts one).
+1. `apps` lists windows as `w1`, `w2`, ... (`apps --open notepad` starts one;
+   `open msedge --inprivate https://example.com` passes arguments).
 2. `state <w>` reads a window as short lines: `ref role "name" ="value" flags`.
    The header ends with a version, `v=abc`.
 3. `act <w> <steps...>` does things and returns **what changed**. Do not call
@@ -28,13 +29,17 @@ controls, the reply lists them with refs; if none, it says so.
 ```
 click 3                    click element 3
 click 3 right              right click
-click 3 left 2             double click
+click 3 left 2             double click; click @x,y 3 selects a paragraph
+click 3 shift              keys held while clicking: shift, ctrl
 click @120,80              click that pixel of your last screenshot
+select 4 9                 select text from the start of 4 to the end of 9
+                           (then key ctrl+c); select 4 selects 4's text
 type 4 'hello world'       insert text at the cursor of element 4
 type 'text'                type into whatever has focus
 set 4 'value'              replace a field's value
 key ctrl+s                 a key or shortcut (enter, tab, esc, f5, alt+f4 ...)
 scroll 7 down 2            two pages
+scroll 7 0                 bring element 7 into view, wherever it is
 scroll @300,200 up 3       the wheel at a point of your last screenshot
 drag 3 @400,90             press on 3, move to that point, let go (add right)
 hover 3 [secs]             rest the pointer there (tooltips, hover menus)
@@ -47,7 +52,6 @@ draw 5 10,80 50,20 90,80   pen ink through points, % of 5's box; `|` lifts the p
 key tab*4                  press a key several times
 tab 9                      move keyboard focus to 9 with Tab or Shift+Tab
 invoke 5 expand            invoke | toggle | select | expand | collapse | focus
-invoke 5 show              scroll it into view
 wait idle                  until the app stops changing
 wait text 'Saved' 10       until text appears (seconds)
 wait gone 12               until element 12 disappears
@@ -114,6 +118,17 @@ Page content appears like any other window. Navigate with `key ctrl+l`, `type
 has, and `wait idle`. Search long pages with `--q` and open a table row or section
 with `--at`; no scrolling is needed to read them. If a box ignores `set`, as some
 of a browser's own boxes do, click it, `key ctrl+a`, then `type`.
+
+To copy text, `select` the elements it spans and `key ctrl+c`; `scroll 7 0`
+first if you want to see it. A screenshot taken while a dialog is open shows
+the dialog too, and the reply names it.
+
+`open` takes arguments only for browsers (`--inprivate`, `--incognito`,
+`--new-window`, http and https addresses), VS Code, Notepad and Paint (a local
+document). On the separate desktop, browsers and VS Code get a profile of their
+own so they open there and not on the user's desktop; Notepad and similar apps
+that run once per user are refused there while the user has them open. If a
+reply warns that something opened on the user's own desktop, tell the user.
 
 ## Modes: choose from what the user says
 

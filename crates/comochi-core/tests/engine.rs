@@ -49,6 +49,13 @@ struct World {
     asked: Vec<(i32, i32)>,
     shown: u64,
     uac: bool,
+    /// Waits for the window to stop changing, and whether it was still busy.
+    waits: Vec<Settle>,
+    busy: bool,
+    /// The engine is the worker inside a separate desktop.
+    worker: bool,
+    /// Apps that run on the person's desktop, seen from the separate one.
+    elsewhere: Vec<String>,
 }
 
 impl Default for World {
@@ -78,6 +85,10 @@ impl Default for World {
             asked: Vec::new(),
             shown: 0,
             uac: false,
+            waits: Vec::new(),
+            busy: false,
+            worker: false,
+            elsewhere: Vec::new(),
         }
     }
 }
@@ -147,8 +158,23 @@ impl Elements for Controls {
         }
         acted(&self.0, format!("press {handle}"), rules)
     }
-    fn click(&self, handle: u32, _: Button, count: u32, rules: InputRules) -> Acted {
-        acted(&self.0, format!("click {handle} x{count}"), rules)
+    fn click(
+        &self,
+        handle: u32,
+        _: Button,
+        count: u32,
+        with: Modifiers,
+        rules: InputRules,
+    ) -> Acted {
+        let held = if with.shift { " shift" } else { "" };
+        acted(&self.0, format!("click {handle} x{count}{held}"), rules)
+    }
+    fn select_text(&self, from: u32, to: u32) -> Acted {
+        acted(
+            &self.0,
+            format!("select {from}-{to}"),
+            InputRules::default(),
+        )
     }
     fn set_value(&self, handle: u32, value: &str) -> Acted {
         self.0.borrow_mut().value = value.into();
@@ -282,9 +308,11 @@ impl Platform for Screen {
         y: i32,
         _: Button,
         _: u32,
+        with: Modifiers,
         rules: InputRules,
     ) -> Acted {
-        acted(&self.0, format!("pixel {x},{y}"), rules)
+        let held = if with.ctrl { " ctrl" } else { "" };
+        acted(&self.0, format!("pixel {x},{y}{held}"), rules)
     }
     fn key(&mut self, _: WindowId, combo: &str, rules: InputRules) -> Acted {
         acted(&self.0, format!("key {combo}"), rules)
@@ -300,8 +328,17 @@ impl Platform for Screen {
             origin: (0, 0),
         })
     }
-    fn launch(&mut self, program: &str) -> Result<(), String> {
-        self.0.borrow_mut().log.push(format!("launch {program}"));
+    fn launch(
+        &mut self,
+        program: &str,
+        args: &[String],
+        profile: Option<&Path>,
+    ) -> Result<(), String> {
+        let profile = profile.map_or(String::new(), |p| format!(" profile={}", p.display()));
+        self.0
+            .borrow_mut()
+            .log
+            .push(format!("launch {program} {}{profile}", args.join(" ")));
         Err("nothing to launch here".into())
     }
     fn watch(&mut self, _: u32) -> Box<dyn Watch> {
@@ -333,6 +370,14 @@ impl Platform for Screen {
     }
     fn secure_prompt(&mut self) -> bool {
         self.0.borrow().uac
+    }
+    fn wait_unchanged(&mut self, _: WindowId, timing: Settle) -> bool {
+        let mut w = self.0.borrow_mut();
+        w.waits.push(timing);
+        !w.busy
+    }
+    fn running_elsewhere(&mut self, app: &str) -> bool {
+        self.0.borrow().elsewhere.iter().any(|a| a == app)
     }
 }
 
@@ -512,7 +557,7 @@ fn build(
         },
         Setup {
             home: home.to_path_buf(),
-            worker: false,
+            worker: world.try_borrow().is_ok_and(|w| w.worker),
             answer_wait: Duration::from_secs(2),
         },
     )
@@ -1473,4 +1518,173 @@ fn what_is_this_reaches_the_next_agent_call() {
         !reply.contains("secret") && !reply.contains("w3"),
         "{reply}"
     );
+}
+
+#[test]
+fn typing_and_pasting_wait_until_the_app_shows_them() {
+    let mut rig = Rig::new("catch-up", allow());
+    rig.read_form();
+    let long = "x".repeat(600);
+    let text = rig.ok(
+        "act",
+        json!({"w": 1, "steps": [format!("type 1 '{long}'"), "key ctrl+v", "key enter"], "obs": "none"}),
+    );
+    assert!(text.starts_with("ok 3/3 mock,mock,mock"), "{text}");
+    let waits = std::mem::take(&mut rig.world.borrow_mut().waits);
+    // One wait for the typing, scaled to its length within the batch's time,
+    // one for the paste, none for Enter.
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    assert!(waits[0].maximum > Duration::from_secs(20), "{waits:?}");
+    assert!(waits[0].minimum >= Duration::from_secs(1), "{waits:?}");
+    assert_eq!(waits[1].maximum, Duration::from_secs(4));
+
+    // Still changing at the end: done, but said so.
+    rig.world.borrow_mut().busy = true;
+    let text = rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["type 1 'more'"], "obs": "none"}),
+    );
+    assert!(text.starts_with("ok 1/1 mock-busy"), "{text}");
+}
+
+#[test]
+fn a_batch_has_a_time_limit_the_caller_may_raise() {
+    let mut rig = Rig::new("limit", allow());
+    rig.read_form();
+    for bad in [json!(3), json!(700), json!("soon")] {
+        rig.fails(
+            "act",
+            json!({"w": 1, "steps": ["click 1"], "limit": bad}),
+            "limit is whole seconds from 5 to 600",
+        );
+    }
+    let long = "x".repeat(2000);
+    rig.ok(
+        "act",
+        json!({"w": 1, "steps": [format!("type 1 '{long}'")], "limit": 120, "obs": "none"}),
+    );
+    let waits = std::mem::take(&mut rig.world.borrow_mut().waits);
+    // 1 s + 40 ms a character, up to 90 s, now that the batch has two minutes.
+    assert_eq!(waits[0].maximum, Duration::from_secs(81));
+
+    // A drawing that cannot finish in time is not started.
+    rig.ok("look", json!({"w": 1}));
+    let zigzag: Vec<String> = (0..60)
+        .map(|i| {
+            if i % 2 == 0 {
+                "@0,0".into()
+            } else {
+                "@399,299".into()
+            }
+        })
+        .collect();
+    let text = rig.fails(
+        "act",
+        json!({"w": 1, "steps": [format!("draw {}", zigzag.join(" "))], "limit": 5}),
+        "too_long",
+    );
+    assert!(text.contains("not started"), "{text}");
+    assert!(!rig.log().iter().any(|l| l.starts_with("Draw")));
+}
+
+#[test]
+fn text_can_be_selected_clicked_with_keys_held_and_shown() {
+    let mut rig = Rig::new("select", allow());
+    rig.read_form();
+    rig.ok("look", json!({"w": 1}));
+    rig.log();
+    let text = rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["select 1 3", "click 2 shift", "click @50,40 ctrl", "scroll 3 0"], "obs": "none"}),
+    );
+    assert!(text.starts_with("ok 4/4 mock,mock,mock,shown"), "{text}");
+    let log = rig.log().join("\n");
+    for wanted in [
+        "select 0-2",
+        "click 1 x1 shift real",
+        "pixel 50,40 ctrl real",
+    ] {
+        assert!(log.contains(wanted), "{wanted}\n{log}");
+    }
+    rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["scroll @10,10 0"]}),
+        "give its ref",
+    );
+
+    // Held keys need the real keyboard.
+    let mut quiet = Rig::new(
+        "select-bg",
+        json!({"approval": "allow", "mode": "background"}),
+    );
+    quiet.read_form();
+    quiet.fails(
+        "act",
+        json!({"w": 1, "steps": ["click 2 shift"]}),
+        "needs_foreground",
+    );
+}
+
+#[test]
+fn programs_take_only_safe_arguments() {
+    let mut rig = Rig::new("open-args", allow());
+    rig.fails(
+        "apps",
+        json!({"open": "calc", "args": ["1+1"]}),
+        "calc.exe takes no arguments",
+    );
+    rig.fails(
+        "apps",
+        json!({"open": "msedge", "args": ["--gpu-launcher=calc.exe"]}),
+        "denied",
+    );
+    rig.fails(
+        "apps",
+        json!({"open": "msedge", "args": "x"}),
+        "list of strings",
+    );
+    rig.fails(
+        "apps",
+        json!({"args": ["--inprivate"]}),
+        "args go with open",
+    );
+    assert!(!rig.log().iter().any(|l| l.starts_with("launch")));
+    // The fake cannot start anything, but the request reached it whole.
+    rig.call(
+        "apps",
+        json!({"open": "msedge", "args": ["--inprivate", "https://example.com"]}),
+    );
+    let log = rig.log().join("\n");
+    assert!(
+        log.contains("launch msedge.exe --inprivate https://example.com"),
+        "{log}"
+    );
+    assert!(!log.contains("profile="), "{log}");
+}
+
+#[test]
+fn on_the_separate_desktop_apps_are_kept_apart_from_the_persons() {
+    let home = std::env::temp_dir().join(format!("comochi-e-apart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.json"), allow().to_string()).unwrap();
+    let world = Shared::default();
+    {
+        let mut w = world.borrow_mut();
+        w.worker = true;
+        w.elsewhere = vec!["notepad.exe".into(), "msedge.exe".into()];
+    }
+    let mut rig = Rig::open(home.clone(), world, None);
+    // A browser gets a profile of its own, so it starts here, not there.
+    rig.call("apps", json!({"open": "msedge", "args": ["--inprivate"]}));
+    let log = rig.log().join("\n");
+    let profile = home.join("separate").join("profiles").join("msedge");
+    assert!(
+        log.contains(&format!("profile={}", profile.display())),
+        "{log}"
+    );
+    assert!(profile.is_dir());
+    // An app that runs once per user and is open over there is refused.
+    rig.fails("apps", json!({"open": "notepad"}), "runs once per user");
+    assert!(!rig.log().iter().any(|l| l.contains("notepad")));
 }

@@ -24,10 +24,12 @@ use windows::Win32::UI::Input::Pointer::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{PEN_MASK_PRESSURE, PT_PEN};
 
-/// Time between pen reports while it moves.
-const FRAME: Duration = Duration::from_millis(8);
+/// Time between pen reports while it moves. Real only with the fine timer:
+/// Windows otherwise sleeps in steps of about 15.6 ms.
+const FRAME: Duration = Duration::from_millis(4);
 /// Longest move between two reports, in pixels: smooth lines, not segments.
-const STEP: f64 = 4.0;
+/// With `FRAME`, about `PEN_PIXELS_PER_SECOND` in comochi-core.
+const STEP: f64 = 6.0;
 /// Full pressure is 1024; a firm, even line.
 const PRESSURE: u32 = 600;
 
@@ -128,12 +130,13 @@ pub fn draw(window: windows::Win32::Foundation::HWND, strokes: &[Vec<Point>]) ->
         }
     }
     let area = magnify::around(strokes.iter().flatten().copied());
+    let _fine = super::FineTimer::new();
     for (i, points) in strokes.iter().enumerate() {
         if points.is_empty() {
             continue;
         }
         if i > 0 {
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(30));
         }
         stroke(window, points, area)?;
     }
@@ -151,7 +154,7 @@ mod tests {
         assert_eq!(p.last(), Some(&(10, 10)));
         assert!(p
             .windows(2)
-            .all(|w| (w[1].0 - w[0].0).abs() <= 4 && (w[1].1 - w[0].1).abs() <= 4));
+            .all(|w| (w[1].0 - w[0].0).abs() <= 6 && (w[1].1 - w[0].1).abs() <= 6));
         assert_eq!(path(&[(5, 5)]), vec![(5, 5)]);
     }
 }

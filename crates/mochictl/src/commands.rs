@@ -7,6 +7,10 @@ use serde_json::{json, Map, Value};
 use std::io::Read as _;
 use std::path::PathBuf;
 
+/// Seconds an `act` batch may run from the command line, which, unlike agent
+/// clients, has no tool timeout of its own to stay inside.
+const CLI_LIMIT: u64 = 300;
+
 #[derive(Parser)]
 #[command(
     name = "mochictl",
@@ -47,9 +51,17 @@ pub enum Command {
         /// Start this program
         #[arg(long)]
         open: Option<String>,
+        /// An argument for the program started with --open (repeat for more):
+        /// browser flags such as --inprivate, web addresses, documents
+        #[arg(long = "arg", value_name = "ARG", allow_hyphen_values = true)]
+        args: Vec<String>,
     },
-    /// Start a program
-    Open { program: String },
+    /// Start a program, with arguments after it: open msedge --inprivate https://example.com
+    Open {
+        program: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Read a window as text
     State {
         /// Window number from `apps`
@@ -100,6 +112,9 @@ pub enum Command {
         /// What to print afterwards: delta, state or none
         #[arg(long)]
         obs: Option<String>,
+        /// Seconds the batch may run before later steps are left undone
+        #[arg(long, default_value_t = CLI_LIMIT)]
+        limit: u64,
     },
     /// Click an element (ref) or a pixel of the last picture (@x,y)
     Click {
@@ -285,14 +300,21 @@ impl Command {
     pub fn plan(&self) -> Result<Plan, String> {
         let plan = |method, params| Ok(Plan { method, params });
         match self {
-            Command::Apps { q, open } => plan(
+            Command::Apps { q, open, args } => plan(
                 method::APPS,
                 given(vec![
                     ("q", q.clone().map(Value::from)),
                     ("open", open.clone().map(Value::from)),
+                    ("args", (!args.is_empty()).then(|| json!(args))),
                 ]),
             ),
-            Command::Open { program } => plan(method::APPS, json!({ "open": program })),
+            Command::Open { program, args } => plan(
+                method::APPS,
+                given(vec![
+                    ("open", Some(json!(program))),
+                    ("args", (!args.is_empty()).then(|| json!(args))),
+                ]),
+            ),
             Command::State {
                 w,
                 since,
@@ -333,6 +355,7 @@ impl Command {
                 steps,
                 steps_json,
                 obs,
+                limit,
             } => {
                 let steps = match (steps.is_empty(), steps_json) {
                     (false, None) => json!(steps),
@@ -346,6 +369,7 @@ impl Command {
                         ("w", Some(json!(w))),
                         ("steps", Some(steps)),
                         ("obs", obs.clone().map(Value::from)),
+                        ("limit", Some(json!(limit))),
                     ]),
                 )
             }
@@ -466,9 +490,22 @@ mod tests {
     fn commands_become_the_same_calls_mcp_makes() {
         let p = plan(&["act", "w1", "click 3", "type 4 'a b'"]);
         assert_eq!(p.method, "act");
+        // The command line has no tool timeout, so its batches may run longer.
         assert_eq!(
             p.params,
-            json!({"w": "w1", "steps": ["click 3", "type 4 'a b'"]})
+            json!({"w": "w1", "steps": ["click 3", "type 4 'a b'"], "limit": CLI_LIMIT})
+        );
+        assert_eq!(
+            plan(&["act", "1", "click 3", "--limit", "60"]).params["limit"],
+            json!(60)
+        );
+        assert_eq!(
+            plan(&["open", "msedge", "--inprivate", "https://example.com"]).params,
+            json!({"open": "msedge", "args": ["--inprivate", "https://example.com"]})
+        );
+        assert_eq!(
+            plan(&["apps", "--open", "msedge", "--arg", "--inprivate"]).params,
+            json!({"open": "msedge", "args": ["--inprivate"]})
         );
         assert_eq!(
             plan(&["act", "1", "--steps", r#"[["type",4,"a\nb"]]"#]).params["steps"],

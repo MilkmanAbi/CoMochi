@@ -10,15 +10,16 @@ pub mod keys;
 mod pen;
 mod posted;
 mod real;
+mod text;
 mod touch;
 
 use crate::win;
-use comochi_core::platform::{Acted, Button, Direction, Gesture, InputRules, Refusal};
+use comochi_core::platform::{Acted, Button, Direction, Gesture, InputRules, Modifiers, Refusal};
 use comochi_core::Rect;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use windows::core::{Interface, BSTR};
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{WM_CLOSE, WM_VSCROLL};
@@ -37,6 +38,25 @@ fn failed(error: windows::core::Error) -> Refusal {
 
 fn real_wanted(rules: InputRules) -> bool {
     rules.real_input && rules.prefer_real
+}
+
+/// Millisecond sleeps while it lives, for pointer and pen moves that must be
+/// evenly paced. Windows otherwise sleeps in steps of about 15.6 ms.
+pub(crate) struct FineTimer;
+
+impl FineTimer {
+    pub(crate) fn new() -> Self {
+        // SAFETY: plain call; undone in Drop.
+        unsafe { windows::Win32::Media::timeBeginPeriod(1) };
+        FineTimer
+    }
+}
+
+impl Drop for FineTimer {
+    fn drop(&mut self) {
+        // SAFETY: pairs the call in `new`.
+        unsafe { windows::Win32::Media::timeEndPeriod(1) };
+    }
 }
 
 struct Movable<T>(T);
@@ -146,7 +166,14 @@ pub fn press(element: &IUIAutomationElement, window: HWND, rules: InputRules) ->
         if state != ExpandCollapseState_LeafNode {
             return detached(p, "collapse", |p| unsafe { p.Collapse() });
         }
-        return click_element(element, window, Button::Left, 1, rules);
+        return click_element(
+            element,
+            window,
+            Button::Left,
+            1,
+            Modifiers::default(),
+            rules,
+        );
     }
     if let Some(p) =
         pattern::<IUIAutomationLegacyIAccessiblePattern>(element, UIA_LegacyIAccessiblePatternId)
@@ -155,10 +182,18 @@ pub fn press(element: &IUIAutomationElement, window: HWND, rules: InputRules) ->
             return detached(p, "msaa", |p| unsafe { p.DoDefaultAction() });
         }
     }
-    click_element(element, window, Button::Left, 1, rules)
+    click_element(
+        element,
+        window,
+        Button::Left,
+        1,
+        Modifiers::default(),
+        rules,
+    )
 }
 
-/// Asks the app to scroll an element into view. False if it cannot.
+/// Asks the app to scroll an element into view, and waits for the scroll to
+/// end. False if the app cannot.
 fn scroll_into_view(element: &IUIAutomationElement) -> bool {
     let Some(p) = pattern::<IUIAutomationScrollItemPattern>(element, UIA_ScrollItemPatternId)
     else {
@@ -166,10 +201,52 @@ fn scroll_into_view(element: &IUIAutomationElement) -> bool {
     };
     let scrolled = unsafe { p.ScrollIntoView() }.is_ok();
     if scrolled {
-        // Scrolling is often animated.
-        std::thread::sleep(Duration::from_millis(250));
+        // Scrolling is often animated: the rectangle moves for a while.
+        still_rect(element);
     }
     scrolled
+}
+
+/// The element's rectangle once it has stopped moving (smooth scrolling,
+/// animations), or as it is after about a second.
+fn still_rect(element: &IUIAutomationElement) -> Option<RECT> {
+    let read = || unsafe { element.CurrentBoundingRectangle() }.ok();
+    let start = Instant::now();
+    let mut last = read();
+    loop {
+        std::thread::sleep(Duration::from_millis(60));
+        let now = read();
+        let same = match (&last, &now) {
+            (Some(a), Some(b)) => {
+                a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom
+            }
+            _ => false,
+        };
+        if same || start.elapsed() > Duration::from_millis(1200) {
+            return now;
+        }
+        last = now;
+    }
+}
+
+/// The first line of a piece of text, for elements whose rectangle covers
+/// several lines: its middle may be blank, or another element's text.
+fn first_line(element: &IUIAutomationElement) -> Option<RECT> {
+    let kind = unsafe { element.CurrentControlType() }.ok()?;
+    if kind != UIA_TextControlTypeId && kind != UIA_HyperlinkControlTypeId {
+        return None;
+    }
+    let range = text::range_of(element)?;
+    text::rectangles(&range).into_iter().next()
+}
+
+/// The point to click on an element: the middle of its first line of text, or
+/// of the element.
+fn aim_point(element: &IUIAutomationElement) -> Result<(i32, i32), Refusal> {
+    if let Some(r) = first_line(element).filter(|r| r.right > r.left && r.bottom > r.top) {
+        return Ok(((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+    }
+    centre(element)
 }
 
 /// A pointer click at the middle of an element.
@@ -178,14 +255,15 @@ pub fn click_element(
     window: HWND,
     button: Button,
     count: u32,
+    with: Modifiers,
     rules: InputRules,
 ) -> Acted {
     // A pointer can only reach what is in view.
     if unsafe { element.CurrentIsOffscreen() }.is_ok_and(|b| b.as_bool()) {
-        scroll_into_view(element);
+        bring_into_view(element, window, rules);
     }
-    let (x, y) = centre(element)?;
-    click_at(window, x, y, button, count, rules)
+    let (x, y) = aim_point(element)?;
+    click_at(window, x, y, button, count, with, rules)
 }
 
 /// Clicks a screen position of `window` or one of its dialogs.
@@ -195,18 +273,116 @@ pub fn click_at(
     y: i32,
     button: Button,
     count: u32,
+    with: Modifiers,
     rules: InputRules,
 ) -> Acted {
     let surface = surface_at(window, x, y);
+    if with.any() {
+        // Held keys need the real keyboard, so the real pointer.
+        if !rules.real_input {
+            return Err(Refusal::new(
+                "needs_foreground",
+                "shift and ctrl clicks need the real pointer",
+            ));
+        }
+        return real::click(surface, x, y, button, count, with);
+    }
     if real_wanted(rules) {
-        return real::click(surface, x, y, button, count);
+        return real::click(surface, x, y, button, count, with);
     }
     match posted::click(surface, x, y, button, count) {
         Err(r) if r.code == "needs_foreground" && rules.real_input => {
-            real::click(surface, x, y, button, count)
+            real::click(surface, x, y, button, count, with)
         }
         result => result,
     }
+}
+
+/// Whether most of `r` lies inside the window's visible frame.
+fn in_view(window: HWND, r: &RECT) -> bool {
+    let frame = win::frame_rect(window);
+    let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    r.right > r.left
+        && r.bottom > r.top
+        && cx >= frame.x
+        && cy >= frame.y
+        && cx < frame.x + frame.w
+        && cy < frame.y + frame.h
+}
+
+/// Brings an element into the window's view: the app's own scroll first, then
+/// the wheel toward it, checking where it ended up each time. Its rectangle
+/// once in view.
+fn bring_into_view(
+    element: &IUIAutomationElement,
+    window: HWND,
+    rules: InputRules,
+) -> Option<RECT> {
+    scroll_into_view(element);
+    let mut rect = still_rect(element)?;
+    let offscreen = || unsafe { element.CurrentIsOffscreen() }.is_ok_and(|b| b.as_bool());
+    for _ in 0..12 {
+        if in_view(window, &rect) && !offscreen() {
+            return Some(rect);
+        }
+        if !rules.real_input {
+            return None;
+        }
+        // The wheel, in the middle of the window, toward the element.
+        let frame = win::frame_rect(window);
+        let (mx, my) = (frame.x + frame.w / 2, frame.y + frame.h / 2);
+        let middle = (rect.top + rect.bottom) / 2;
+        let direction = if middle < frame.y + frame.h / 4 {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
+        let distance = (middle - my).unsigned_abs();
+        // About 100 pixels a notch; a little short, so it does not overshoot.
+        let notches = (distance / 120).clamp(1, 15);
+        real::wheel(surface_at(window, mx, my), mx, my, direction, notches).ok()?;
+        rect = still_rect(element)?;
+    }
+    in_view(window, &rect).then_some(rect)
+}
+
+/// `scroll REF 0`: the element into view, or a refusal saying why not.
+pub fn show(element: &IUIAutomationElement, window: HWND, rules: InputRules) -> Acted {
+    match bring_into_view(element, window, rules) {
+        Some(_) => Ok("shown"),
+        None if !rules.real_input => Err(Refusal::new(
+            "needs_foreground",
+            "the app could not scroll it into view itself; the wheel needs the real pointer",
+        )),
+        None => Err(Refusal::new(
+            "not_shown",
+            "it could not be brought into view; it may be hidden or in a part that does not scroll",
+        )),
+    }
+}
+
+/// Selects text from the start of `from` to the end of `to`, through the text
+/// the page or document offers to screen readers.
+pub fn select_text(from: &IUIAutomationElement, to: &IUIAutomationElement) -> Acted {
+    let start = text::range_of(from).ok_or_else(|| {
+        Refusal::new(
+            "unsupported",
+            "this app does not offer its text for selecting; try click @x,y 3 or a drag",
+        )
+    })?;
+    let end = text::range_of(to)
+        .ok_or_else(|| Refusal::new("unsupported", "the second element has no text range"))?;
+    unsafe {
+        start
+            .MoveEndpointByRange(
+                TextPatternRangeEndpoint_End,
+                &end,
+                TextPatternRangeEndpoint_End,
+            )
+            .map_err(failed)?;
+        start.Select().map_err(failed)?;
+    }
+    Ok("selected")
 }
 
 /// Replaces the whole value of a text field, combo box or slider.

@@ -39,6 +39,19 @@ pub enum Button {
     Right,
 }
 
+/// Keys held down during a click, as in Shift+click to extend a selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+}
+
+impl Modifiers {
+    pub fn any(self) -> bool {
+        self.shift || self.ctrl
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Up,
@@ -49,6 +62,10 @@ pub enum Direction {
 
 /// A screen position in physical pixels.
 pub type Point = (i32, i32);
+
+/// About how fast the pen travels, to tell before a drawing starts whether it
+/// fits in the time a batch has left.
+pub const PEN_PIXELS_PER_SECOND: f64 = 1500.0;
 
 /// Pointer and touch movements beyond a click. Points are on screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,7 +151,14 @@ pub trait Elements {
     /// What a single click would do.
     fn press(&self, handle: u32, rules: InputRules) -> Acted;
     /// A pointer click on the element.
-    fn click(&self, handle: u32, button: Button, count: u32, rules: InputRules) -> Acted;
+    fn click(
+        &self,
+        handle: u32,
+        button: Button,
+        count: u32,
+        with: Modifiers,
+        rules: InputRules,
+    ) -> Acted;
     /// Replaces a value.
     fn set_value(&self, handle: u32, value: &str) -> Acted;
     /// Inserts text, into the focused control when `handle` is `None`.
@@ -143,8 +167,25 @@ pub trait Elements {
     fn scroll(&self, chain: &[u32], direction: Direction, pages: u32, rules: InputRules) -> Acted;
     /// A named secondary action.
     fn invoke(&self, handle: u32, action: &str, rules: InputRules) -> Acted;
-    /// Scrolls the element into view if needed and gives its rectangle now.
+    /// Scrolls the element into view if needed and gives its rectangle once it
+    /// has stopped moving.
     fn reveal(&self, handle: u32) -> Option<Rect>;
+    /// Scrolls the element into the window's view, with the wheel when the app
+    /// cannot do it itself, and checks it got there.
+    fn show(&self, handle: u32, rules: InputRules) -> Acted {
+        let _ = rules;
+        self.reveal(handle)
+            .map(|_| "shown")
+            .ok_or_else(|| Refusal::new("unsupported", "it cannot be scrolled into view"))
+    }
+    /// Selects the text from the start of one element to the end of another
+    /// (the same for one element), as a person would by dragging over it.
+    fn select_text(&self, _from: u32, _to: u32) -> Acted {
+        Err(Refusal::new(
+            "unsupported",
+            "this app does not offer its text for selecting",
+        ))
+    }
     /// Moves keyboard focus to the element with Tab, or Shift+Tab when
     /// `estimate` is negative. `estimate` is the expected number of presses.
     /// Returns the presses used, negative for Shift+Tab.
@@ -213,6 +254,7 @@ pub trait Platform {
     /// Tries to bring a window to the front.
     fn bring_forward(&mut self, id: WindowId) -> bool;
     /// A pointer click at a screen position inside a window.
+    #[allow(clippy::too_many_arguments)]
     fn click_at(
         &mut self,
         id: WindowId,
@@ -220,6 +262,7 @@ pub trait Platform {
         y: i32,
         button: Button,
         count: u32,
+        with: Modifiers,
         rules: InputRules,
     ) -> Acted;
     /// A key or shortcut such as `ctrl+s`, sent to a window.
@@ -227,6 +270,12 @@ pub trait Platform {
     /// A gesture inside a window. Every point must be in that window.
     fn gesture(&mut self, id: WindowId, gesture: &Gesture, rules: InputRules) -> Acted;
     fn capture(&mut self, id: WindowId) -> Result<Shot, String>;
+    /// Waits until a window's pixels stop changing (a blinking caret aside),
+    /// for input an app may still be working through after the call that sent
+    /// it returned. False if it was still changing at `timing.maximum`.
+    fn wait_unchanged(&mut self, _id: WindowId, _timing: Settle) -> bool {
+        true
+    }
     /// The top-level window at a screen point.
     fn window_at(&mut self, _at: Point) -> Option<WindowId> {
         None
@@ -235,9 +284,21 @@ pub trait Platform {
     fn read_text(&mut self, _shot: &Shot) -> Result<Vec<(String, Rect)>, String> {
         Err("unsupported: reading text from pixels is not available here".into())
     }
-    /// Starts a program (already checked to be a plain program) without asking
-    /// for focus.
-    fn launch(&mut self, program: &str) -> Result<(), String>;
+    /// Starts a program (already checked to be a plain program, its arguments
+    /// by [`crate::launch::check_args`]) without asking for focus. `profile` is
+    /// a folder of its own, for apps that would otherwise join a copy that runs
+    /// elsewhere.
+    fn launch(
+        &mut self,
+        program: &str,
+        args: &[String],
+        profile: Option<&std::path::Path>,
+    ) -> Result<(), String>;
+    /// Whether `app` runs in another Windows session of this user (the
+    /// person's own desktop, seen from the separate one).
+    fn running_elsewhere(&mut self, _app: &str) -> bool {
+        false
+    }
     fn watch(&mut self, pid: u32) -> Box<dyn Watch>;
     fn guard(&mut self, id: WindowId) -> Box<dyn Guard>;
     /// A guard against windows that do not exist yet, around a program launch.

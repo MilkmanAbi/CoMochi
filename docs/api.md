@@ -22,9 +22,34 @@ A reply is `ok` or not, with text and sometimes a picture.
 | Parameter | Meaning |
 |---|---|
 | `q` | Only windows whose title or program contains this |
-| `open` | Start a program: a name (`notepad`) or a local `.exe` path. No arguments |
+| `open` | Start a program: a name (`notepad`) or a local `.exe` path |
+| `args` | Arguments for `open`, a list of strings; see below |
 
 Window numbers (`w1`, `w2`, ...) stay the same while the daemon runs.
+
+Arguments are an allowlist, checked when the call arrives and again just
+before the program starts. Some browser flags run other programs
+(`--utility-cmd-prefix`, `--gpu-launcher`), so anything not listed is refused:
+
+| Program | Flags | Other arguments |
+|---|---|---|
+| Edge, Chrome, Brave, Vivaldi | `--inprivate`, `--incognito`, `--new-window`, `--guest` | http and https addresses |
+| Firefox | `-private-window`, `-new-window`, `-new-tab` (or with `--`) | http and https addresses |
+| VS Code | `-n`, `--new-window`, `-r`, `--reuse-window` | an existing local file (not a folder) |
+| Notepad | none | an existing local file |
+| Paint | none | an existing local picture |
+| anything else | none | none |
+
+Files are full paths on a drive (`C:\...`). Network paths, `file:`, `data:`
+and `javascript:` addresses, `..`, quotes, `%` and files that run something
+(`.exe`, `.bat`, `.ps1`, `.lnk`, `.url` and the like) are refused.
+
+On the separate desktop, browsers and VS Code start with a profile folder of
+their own (`separate\profiles` in CoMochi's folder). Without it they would join
+the copy on the person's desktop and open there. Apps that run once per user
+and have no such option (Notepad, Teams, Spotify and others) are refused there
+while they run on the person's desktop. After any `act` or `open` there, the
+reply warns if a window opened or changed on the person's desktop meanwhile.
 
 ## state
 
@@ -63,6 +88,7 @@ choose it); only the latest 20 are kept.
 | `w` | Window |
 | `steps` | Up to 40 steps, each a string or an array |
 | `obs` | What to return afterwards: `delta` (default), `state`, `none` |
+| `limit` | Seconds the batch may run, 5 to 600 (default 25) |
 
 A target is a ref from `state`, `@x,y` (a point of the last picture or of
 `look --text`), or a name: `"Save"`, `button:Save`, `edit:"First name"`,
@@ -74,12 +100,16 @@ controls match, the reply lists them with refs instead of guessing.
 |---|---|
 | `click 3` | `["click", 3]` |
 | `click 3 right` | `["click", 3, "right"]`, then an optional count |
-| `click @120,80` | `["click", [120, 80]]` (pixels of the last picture) |
+| `click 3 2`, `click @x,y 3` | `["click", 3, 2]` (double click; 3 clicks select a paragraph) |
+| `click 3 shift` | `["click", 3, "shift"]` (`shift` and `ctrl` held during the click; real input only) |
+| `click @120,80` | `["click", [120, 80]]` (pixels of the last picture, its dialogs included) |
+| `select 4 9` | `["select", 4, 9]` (text from the start of 4 to the end of 9; `select 4` for one) |
 | `type 4 'text'` | `["type", 4, "text"]` |
 | `type 'text'` | `["type", null, "text"]` |
 | `set 4 'value'` | `["set", 4, "value"]` |
 | `key ctrl+s` | `["key", "ctrl+s"]` |
 | `scroll 7 down 2` | `["scroll", 7, "down", 2]` |
+| `scroll 7 0` | `["scroll", 7, 0]` (bring 7 into view: the app's own scrolling, then the wheel, checked) |
 | `scroll @300,200 up 3` | `["scroll", [300, 200], "up", 3]` (the wheel, 5 notches a page) |
 | `drag 3 @400,90 [right]` | `["drag", 3, [400, 90]]` (both ends in the window) |
 | `hover 3 [secs]` | `["hover", 3, 1]` |
@@ -100,7 +130,21 @@ outer quotes is removed and there are no escapes. For line breaks or tabs use th
 array form (`mochictl act 1 --steps '[["type",4,"a\nb"]]'`, or `--steps @file`).
 
 All steps are checked before any runs. The batch stops at the first failure and
-says which step and why. A batch is cut off after 25 seconds.
+says which step and why.
+
+`type`, and pastes (`ctrl+v`, `shift+insert`), return only once the window has
+stopped changing: apps such as editors built on web pages can take many seconds
+to show a long text, and steps that do not go through the keyboard (`set`,
+`invoke`, reading, pictures) would otherwise overtake it. The wait is up to 1
+second plus 40 ms a character (90 s at most), within the batch's time. A
+blinking caret does not count as change. When the window is still changing at
+the end, the step reports `typed-busy`.
+
+A batch runs for 25 seconds unless `limit` says otherwise; no step starts after
+that, and the reply names the steps that did not run. A client that gives up
+waiting does not stop a batch, so raise `limit` only as far as the client waits.
+The command line uses 300. A `draw` that would not finish in the time left is
+not started.
 
 ### Gestures
 
@@ -117,7 +161,18 @@ the person's work or switch desktops under them. Microsoft's list:
 The pen: `draw 5 10,80 50,20 90,80 | 20,50 80,50` puts ink inside element 5,
 points in percent of its box, `|` lifting the pen between strokes; with `@x,y`
 points it draws on the last picture. Up to 120 points. Apps see a pen with
-pressure, so ink and signature boxes take it as handwriting.
+pressure, so ink and signature boxes take it as handwriting. The pen moves about
+1500 pixels a second.
+
+Selecting text: `select` uses the text that pages and documents give screen
+readers (it works in browsers and most editors), so no drag timing is needed.
+Without it, `click @x,y 3` selects a paragraph and `click @x,y shift` extends
+a selection. A drag presses, waits a moment, nudges past the system's drag
+threshold, then glides, so text selection by dragging works too.
+
+Pictures (`look`) include the window's open dialogs and menus, drawn where they
+are on screen. The picture grows when a dialog reaches past the window, and the
+reply names what is open over it. Points on such a dialog are accepted.
 
 ## assist
 

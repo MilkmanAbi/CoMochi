@@ -21,6 +21,7 @@ pub mod config;
 pub mod engine;
 pub mod find;
 pub mod guide;
+pub mod launch;
 pub mod memory;
 pub mod model;
 pub mod notify;

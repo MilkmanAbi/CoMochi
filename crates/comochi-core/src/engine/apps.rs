@@ -2,6 +2,7 @@
 
 use super::{Call, Engine, Reply};
 use crate::behaviour;
+use crate::launch;
 use crate::platform::WindowInfo;
 use crate::policy::{normalize, Caller, Policy, Tier, NOT_LISTED};
 use crate::render::clean;
@@ -46,7 +47,18 @@ impl Engine {
 
     pub(super) fn apps(&mut self, call: &Call, params: &Value) -> Result<Reply, String> {
         if let Some(target) = params["open"].as_str().filter(|t| !t.is_empty()) {
-            return self.open(call, target);
+            let args = match &params["args"] {
+                Value::Null => Vec::new(),
+                Value::Array(list) => list
+                    .iter()
+                    .map(|a| a.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or("args is a list of strings")?,
+                _ => return Err("args is a list of strings".into()),
+            };
+            return self.open(call, target, &args);
+        } else if !params["args"].is_null() {
+            return Err("args go with open".into());
         }
         let needle = params["q"].as_str().map(str::to_lowercase);
         let mut lines = Vec::new();
@@ -75,19 +87,40 @@ impl Engine {
         Ok(Reply::text(lines.join("\n")))
     }
 
-    fn open(&mut self, call: &Call, target: &str) -> Result<Reply, String> {
+    fn open(&mut self, call: &Call, target: &str, args: &[String]) -> Result<Reply, String> {
         let program = program(target)?;
         let app = normalize(&program);
         self.allow(call, &app, 0, Tier::Full)?;
+        launch::check_args(&app, args).map_err(|e| format!("denied: {e}"))?;
         let behaviour = behaviour::of(self.mode());
         self.gate(&behaviour)?;
+
+        // On the separate desktop, an app that runs once per user would open
+        // on the person's desktop instead: give it a profile of its own, or
+        // refuse when it cannot have one.
+        let mut profile = None;
+        if self.worker {
+            if launch::single_instance(&app) && self.platform.running_elsewhere(&app) {
+                return Err(format!(
+                    "denied: {} runs once per user and is open on the user's desktop, so it \
+                     would open there instead of here. Use another program on this desktop, or \
+                     ask the user to close theirs",
+                    short_app(&app)
+                ));
+            }
+            if let Some(dir) = launch::separate_profile(&app, &self.home) {
+                std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+                profile = Some(dir);
+            }
+        }
 
         let before: Vec<_> = self.platform.windows().iter().map(|w| w.id).collect();
         // Held while the program starts, so it cannot take the person's focus.
         let mut guard = behaviour
             .protect_focus
             .then(|| self.platform.guard_new_windows());
-        self.platform.launch(&program)?;
+        self.platform.launch(&program, args, profile.as_deref())?;
         let start = Instant::now();
         let mut new: Vec<WindowInfo> = Vec::new();
         while start.elapsed() < WAIT_FOR_WINDOW {
@@ -118,11 +151,25 @@ impl Engine {
         }
         self.log(call, &app, "open", None, "launch", true);
         if new.is_empty() {
+            if self.worker && self.platform.running_elsewhere(&app) {
+                return Ok(Reply::text(format!(
+                    "started, but no window appeared on this desktop. {} also runs on the user's \
+                     desktop and may have opened there instead; tell the user. Call apps to check \
+                     here",
+                    short_app(&app)
+                )));
+            }
             return Ok(Reply::text(
                 "started, but no new window yet (it may have reused one); call apps",
             ));
         }
-        let lines: Vec<String> = new.iter().map(|w| self.describe(call, w)).collect();
+        let mut lines: Vec<String> = new.iter().map(|w| self.describe(call, w)).collect();
+        if profile.is_some() {
+            lines.push(format!(
+                "({} runs with its own profile on this desktop, apart from the user's)",
+                short_app(&app)
+            ));
+        }
         Ok(Reply::text(lines.join("\n")))
     }
 }

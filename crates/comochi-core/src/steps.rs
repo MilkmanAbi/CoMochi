@@ -3,7 +3,7 @@
 //! so the command line and MCP accept exactly the same things.
 
 use crate::find::Find;
-use crate::platform::{Button, Direction};
+use crate::platform::{Button, Direction, Modifiers};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
@@ -19,8 +19,8 @@ pub const MAX_WAIT_SECONDS: u64 = 20;
 /// Most presses of one key in one step.
 pub const MAX_REPEAT: u32 = 50;
 
-const OPS: &str =
-    "ops: click type set key tab scroll drag hover tap hold swipe pinch rotate draw invoke wait";
+const OPS: &str = "ops: click type set key tab scroll select drag hover tap hold swipe pinch \
+                   rotate draw invoke wait";
 /// Most points in one `draw`.
 pub const MAX_PEN_POINTS: usize = 120;
 
@@ -54,6 +54,13 @@ pub enum Step {
         at: At,
         button: Button,
         count: u32,
+        /// Keys held during the click (`click 5 shift`).
+        with: Modifiers,
+    },
+    /// Selects text from the start of `from` to the end of `to`.
+    Select {
+        from: u32,
+        to: u32,
     },
     Type {
         target: Option<u32>,
@@ -74,6 +81,7 @@ pub enum Step {
     Scroll {
         at: At,
         direction: Direction,
+        /// 0 with an element: bring that element into view.
         pages: u32,
     },
     Drag {
@@ -215,10 +223,13 @@ impl Step {
         if op == "draw" {
             return draw(&list[1..], resolve);
         }
+        if op == "click" {
+            return click(list, resolve);
+        }
         let most = match op {
             "swipe" => 5,
-            "click" | "scroll" | "wait" | "drag" | "pinch" => 4,
-            "type" | "set" | "invoke" | "hover" | "tap" | "hold" | "rotate" => 3,
+            "scroll" | "wait" | "drag" | "pinch" => 4,
+            "type" | "set" | "invoke" | "hover" | "tap" | "hold" | "rotate" | "select" => 3,
             "key" | "tab" => 2,
             _ => return Err(OPS.into()),
         };
@@ -231,11 +242,16 @@ impl Step {
             Some(other) => Err(format!("unknown button {other}")),
         };
         Ok(match op {
-            "click" => Step::Click {
-                at: target(1)?,
-                button: button(2)?,
-                count: arg(3).and_then(whole).unwrap_or(1).clamp(1, 3) as u32,
-            },
+            "select" => {
+                let from = reference(1)?;
+                Step::Select {
+                    from,
+                    to: match arg(2) {
+                        Some(_) => reference(2)?,
+                        None => from,
+                    },
+                }
+            }
             "type" => {
                 if list.len() == 2 {
                     Step::Type {
@@ -275,11 +291,23 @@ impl Step {
             "tab" => Step::Tab {
                 target: reference(1)?,
             },
-            "scroll" => Step::Scroll {
-                at: target(1)?,
-                direction: direction(arg(2), Direction::Down)?,
-                pages: arg(3).and_then(whole).unwrap_or(1).clamp(1, 50) as u32,
-            },
+            "scroll" => {
+                let at = target(1)?;
+                // `scroll 7 0` (or `scroll 7 down 0`) brings 7 itself into view.
+                let (direction_at, pages_at) = match arg(2).and_then(whole) {
+                    Some(_) => (None, 2),
+                    None => (arg(2), 3),
+                };
+                let pages = arg(pages_at).and_then(whole).unwrap_or(1).min(50) as u32;
+                if pages == 0 && matches!(at, At::Pixel(..)) {
+                    return Err("scroll 0 brings an element into view; give its ref".into());
+                }
+                Step::Scroll {
+                    at,
+                    direction: direction(direction_at, Direction::Down)?,
+                    pages,
+                }
+            }
             "drag" => Step::Drag {
                 from: target(1)?,
                 to: target(2)?,
@@ -348,6 +376,7 @@ impl Step {
     pub fn name(&self) -> &'static str {
         match self {
             Step::Click { .. } => "click",
+            Step::Select { .. } => "select",
             Step::Type { .. } => "type",
             Step::Set { .. } => "set",
             Step::Key { .. } => "key",
@@ -378,6 +407,7 @@ impl Step {
             | Step::Pinch { at, .. }
             | Step::Rotate { at, .. } => at.reference(),
             Step::Drag { from, to, .. } => from.reference().or(to.reference()),
+            Step::Select { from, .. } => Some(*from),
             Step::Type { target, .. } => *target,
             Step::Draw { within, .. } => *within,
             Step::Set { target, .. } | Step::Tab { target } | Step::Invoke { target, .. } => {
@@ -428,6 +458,10 @@ impl Step {
                 at(from, f)?;
                 at(to, f)?;
             }
+            Step::Select { from, to } => {
+                *from = f(*from)?;
+                *to = f(*to)?;
+            }
             Step::Type {
                 target: Some(r), ..
             }
@@ -453,6 +487,46 @@ impl Step {
             None => self.name().to_string(),
         }
     }
+}
+
+/// `click 3`, `click @x,y right`, `click 3 left 2`, `click @x,y shift`: after
+/// the target, in any order, a button, a count (2 double-clicks, 3 selects a
+/// paragraph) and keys to hold.
+fn click(list: &[Value], resolve: &RefCell<Resolve<'_>>) -> Result<Step, String> {
+    let at = place_with(list.get(1).filter(|v| !v.is_null()), resolve)
+        .unwrap_or_else(|| Err("click needs a target".into()))?;
+    if list.len() > 6 {
+        return Err("too many values for click".into());
+    }
+    let mut button = None;
+    let mut count = None;
+    let mut with = Modifiers::default();
+    for value in &list[2..] {
+        if let Some(n) = whole(value) {
+            if count.replace(n.clamp(1, 3) as u32).is_some() {
+                return Err("click takes one count".into());
+            }
+            continue;
+        }
+        match value.as_str().map(str::to_ascii_lowercase).as_deref() {
+            Some("left") if button.is_none() => button = Some(Button::Left),
+            Some("right") if button.is_none() => button = Some(Button::Right),
+            Some("shift") => with.shift = true,
+            Some("ctrl" | "control") => with.ctrl = true,
+            Some(other) => {
+                return Err(format!(
+                    "click takes left or right, a count, shift and ctrl, not {other}"
+                ))
+            }
+            None => return Err("click takes left or right, a count, shift and ctrl".into()),
+        }
+    }
+    Ok(Step::Click {
+        at,
+        button: button.unwrap_or(Button::Left),
+        count: count.unwrap_or(1),
+        with,
+    })
 }
 
 /// `draw 7 10,50 40,20 | 60,20 90,50`: strokes split by `|`; a leading ref
@@ -698,6 +772,65 @@ mod tests {
         ] {
             assert_eq!(parse(text), Step::parse(&tuple).unwrap(), "{text}");
         }
+    }
+
+    #[test]
+    fn clicks_take_a_button_a_count_and_held_keys_in_any_order() {
+        let click = |at, button, count, shift, ctrl| Step::Click {
+            at,
+            button,
+            count,
+            with: Modifiers { shift, ctrl },
+        };
+        assert_eq!(
+            parse("click 3"),
+            click(At::Ref(3), Button::Left, 1, false, false)
+        );
+        assert_eq!(
+            parse("click 3 left 2"),
+            click(At::Ref(3), Button::Left, 2, false, false)
+        );
+        assert_eq!(
+            parse("click 3 2"),
+            click(At::Ref(3), Button::Left, 2, false, false)
+        );
+        assert_eq!(
+            parse("click @5,6 shift"),
+            click(At::Pixel(5.0, 6.0), Button::Left, 1, true, false)
+        );
+        assert_eq!(
+            parse("click 3 ctrl right"),
+            click(At::Ref(3), Button::Right, 1, false, true)
+        );
+        assert_eq!(
+            Step::parse(&json!(["click", 3, "shift", "ctrl", 3])).unwrap(),
+            click(At::Ref(3), Button::Left, 3, true, true)
+        );
+        for bad in ["click 3 alt", "click 3 left right", "click 3 2 2", "click"] {
+            assert!(Step::parse(&json!(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn select_and_scrolling_an_element_into_view() {
+        assert_eq!(parse("select 4"), Step::Select { from: 4, to: 4 });
+        assert_eq!(parse("select 4 9"), Step::Select { from: 4, to: 9 });
+        let into_view = Step::Scroll {
+            at: At::Ref(7),
+            direction: Direction::Down,
+            pages: 0,
+        };
+        assert_eq!(parse("scroll 7 0"), into_view);
+        assert_eq!(parse("scroll 7 down 0"), into_view);
+        assert_eq!(
+            parse("scroll 7 3"),
+            Step::Scroll {
+                at: At::Ref(7),
+                direction: Direction::Down,
+                pages: 3,
+            }
+        );
+        assert!(Step::parse(&json!("scroll @1,2 0")).is_err());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 use super::keys::{self, Combo};
 use crate::{focus, win};
-use comochi_core::platform::{Acted, Button, Direction, Refusal};
+use comochi_core::platform::{Acted, Button, Direction, Modifiers, Refusal};
 use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -27,8 +27,13 @@ const CHUNK: usize = 16;
 const NOTCH: i32 = 120;
 /// One page of scrolling, when a wheel stands in for a scroll bar.
 pub const NOTCHES_PER_PAGE: u32 = 5;
-/// Pointer moves in a drag.
-const DRAG_STEPS: i32 = 24;
+/// Pointer moves in a drag: one every few pixels, within these bounds.
+const DRAG_STEPS: (i32, i32) = (12, 120);
+const DRAG_STEP_PIXELS: f64 = 8.0;
+/// The button is held this long before the pointer moves.
+const DRAG_PRESS_MILLIS: u64 = 120;
+/// The first small move, past the system's drag threshold.
+const DRAG_NUDGE: i32 = 4;
 
 fn in_front(window: HWND) -> bool {
     win::belongs_to(unsafe { GetForegroundWindow() }, window)
@@ -42,10 +47,17 @@ pub fn ensure_front(window: HWND) -> Result<(), Refusal> {
             "the screen is locked; ask the user to unlock it, or use background or separate mode",
         ));
     }
-    if in_front(window) || focus::bring_forward(window) {
-        std::thread::sleep(Duration::from_millis(15));
-        if in_front(window) {
-            return Ok(());
+    // Windows sometimes turns the first request down (another app was just
+    // activated); a second and third a moment later usually go through.
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        if in_front(window) || focus::bring_forward(window) {
+            std::thread::sleep(Duration::from_millis(15));
+            if in_front(window) {
+                return Ok(());
+            }
         }
     }
     Err(Refusal::new(
@@ -118,16 +130,43 @@ fn aim(window: HWND, x: i32, y: i32) -> Result<(), Refusal> {
     Ok(())
 }
 
-pub fn click(window: HWND, x: i32, y: i32, button: Button, count: u32) -> Acted {
+pub fn click(window: HWND, x: i32, y: i32, button: Button, count: u32, with: Modifiers) -> Acted {
     aim(window, x, y)?;
     let (down, up) = match button {
         Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
         Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
     };
-    for _ in 0..count.max(1) {
-        send(&[mouse(down, 0, 0, 0), mouse(up, 0, 0, 0)])?;
+    let held: Vec<u16> = [(with.shift, keys::SHIFT), (with.ctrl, keys::CONTROL)]
+        .into_iter()
+        .filter_map(|(on, key)| on.then_some(key))
+        .collect();
+    if !held.is_empty() {
+        send(&held.iter().map(|&k| stroke(k, false)).collect::<Vec<_>>())?;
+        std::thread::sleep(Duration::from_millis(15));
     }
-    Ok("mouse")
+    let mut result = Ok(if held.is_empty() {
+        "mouse"
+    } else {
+        "mouse+keys"
+    });
+    for _ in 0..count.max(1) {
+        if let Err(e) = send(&[mouse(down, 0, 0, 0), mouse(up, 0, 0, 0)]) {
+            result = Err(e);
+            break;
+        }
+    }
+    if !held.is_empty() {
+        std::thread::sleep(Duration::from_millis(15));
+        // Always let go of the keys, even when the click failed.
+        send(
+            &held
+                .iter()
+                .rev()
+                .map(|&k| stroke(k, true))
+                .collect::<Vec<_>>(),
+        )?;
+    }
+    result
 }
 
 pub fn wheel(window: HWND, x: i32, y: i32, direction: Direction, notches: u32) -> Acted {
@@ -255,11 +294,24 @@ pub fn drag(window: HWND, from: (i32, i32), to: (i32, i32), button: Button) -> A
         Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
         Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
     };
+    let _fine = super::FineTimer::new();
     send(&[mouse(down, 0, 0, 0)])?;
-    // Many apps start a drag only after the pointer has been down a moment.
-    std::thread::sleep(Duration::from_millis(80));
-    let mut result = Ok("drag");
-    for step in 1..=DRAG_STEPS {
+    // Many apps start a drag (or a text selection) only after the button has
+    // been down a moment and the pointer has moved past a small threshold.
+    std::thread::sleep(Duration::from_millis(DRAG_PRESS_MILLIS));
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let mut result = move_to(
+        from.0 + DRAG_NUDGE * dx.signum(),
+        from.1 + DRAG_NUDGE * dy.signum(),
+    )
+    .map(|()| "drag");
+    std::thread::sleep(Duration::from_millis(30));
+    let length = f64::from(dx).hypot(f64::from(dy));
+    let steps = ((length / DRAG_STEP_PIXELS).ceil() as i32).clamp(DRAG_STEPS.0, DRAG_STEPS.1);
+    for step in 1..=steps {
+        if result.is_err() {
+            break;
+        }
         if !in_front(window) {
             result = Err(Refusal::new(
                 "interrupted",
@@ -267,15 +319,14 @@ pub fn drag(window: HWND, from: (i32, i32), to: (i32, i32), button: Button) -> A
             ));
             break;
         }
-        let x = from.0 + (to.0 - from.0) * step / DRAG_STEPS;
-        let y = from.1 + (to.1 - from.1) * step / DRAG_STEPS;
-        if let Err(e) = move_to(x, y) {
+        if let Err(e) = move_to(from.0 + dx * step / steps, from.1 + dy * step / steps) {
             result = Err(e);
             break;
         }
-        std::thread::sleep(Duration::from_millis(12));
+        std::thread::sleep(Duration::from_millis(8));
     }
-    std::thread::sleep(Duration::from_millis(40));
+    // Let the app take the last position before the button comes up.
+    std::thread::sleep(Duration::from_millis(100));
     // Always let go, even when interrupted.
     send(&[mouse(up, 0, 0, 0)])?;
     result

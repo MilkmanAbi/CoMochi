@@ -19,7 +19,7 @@ mod app {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
     use std::io::Write;
-    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
     use std::sync::OnceLock;
     use std::time::Instant;
     /// Sent after the pointer has rested on a window that asked for it.
@@ -38,6 +38,11 @@ mod app {
     use windows::Win32::UI::Input::Pointer::GetPointerType;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
+    /// Timers: 1 ends the app, 2 draws one more mark of a slow repaint.
+    const SLOW_TIMER: usize = 2;
+    /// A slow app: the status line grows by a mark every 60 ms, this many times.
+    const SLOW_MARKS: u32 = 30;
+    static SLOW_DRAWN: AtomicU32 = AtomicU32::new(0);
     const EDIT: i32 = 101;
     const APPLY: i32 = 102;
     const STATUS: i32 = 103;
@@ -303,6 +308,18 @@ mod app {
                 }
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == SLOW_TIMER => {
+                let drawn = SLOW_DRAWN.fetch_add(1, Ordering::SeqCst) + 1;
+                let status = wide(&"#".repeat(drawn as usize));
+                unsafe {
+                    let _ = SetDlgItemTextW(window, STATUS, PCWSTR(status.as_ptr()));
+                    if drawn >= SLOW_MARKS {
+                        let _ = KillTimer(Some(window), SLOW_TIMER);
+                        log("slowpaint:done");
+                    }
+                }
+                LRESULT(0)
+            }
             WM_TIMER => {
                 unsafe {
                     let _ = DestroyWindow(window);
@@ -386,6 +403,9 @@ mod app {
             fallback.to_string_lossy().into_owned()
         }));
         let title = wide(&args.next().unwrap_or_else(|| "comochi-testapp".into()));
+        // `slowpaint`: keeps redrawing for about two seconds, as a slow app
+        // still working through input would.
+        let slow = args.next().as_deref() == Some("slowpaint");
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -512,6 +532,9 @@ mod app {
             let original = SetWindowLongPtrW(pad, GWLP_WNDPROC, pad_proc as *const () as isize);
             BUTTON_PROC.store(original, Ordering::SeqCst);
             SetTimer(Some(window), 1, LIFETIME_MS, None);
+            if slow {
+                SetTimer(Some(window), SLOW_TIMER, 60, None);
+            }
             // Shown without activation, so tests do not take the user's focus.
             let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
             log("ready");

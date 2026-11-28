@@ -150,6 +150,7 @@ impl Engine {
             Vec::new()
         };
         let shot = self.platform.capture(info.id)?;
+        let dialogs = self.dialogs_line(info.id);
         let picture = picture::render(shot, crop, long_edge, &marked)?;
         let Picture {
             origin,
@@ -166,7 +167,7 @@ impl Engine {
         Ok(Reply {
             ok: true,
             content: vec![
-                Content::text(format!("w{number} {width}x{height}")),
+                Content::text(format!("w{number} {width}x{height}{dialogs}")),
                 Content::Image {
                     data: base64::engine::general_purpose::STANDARD.encode(jpeg),
                     mime_type: "image/jpeg".into(),
@@ -174,6 +175,28 @@ impl Engine {
             ],
         })
     }
+    /// "; open: "Save as", "Path does not exist"" when dialogs or menus of the
+    /// window are open (they are in the picture too), else empty.
+    fn dialogs_line(&mut self, window: WindowId) -> String {
+        let popups = self.platform.popups(window);
+        let names: Vec<String> = popups
+            .into_iter()
+            .filter_map(|p| self.platform.window(p))
+            .map(|p| {
+                if p.title.is_empty() {
+                    "(untitled)".to_string()
+                } else {
+                    format!("\"{}\"", clean(&p.title, 40))
+                }
+            })
+            .collect();
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!("; open over it: {}", names.join(", "))
+        }
+    }
+
     /// `look` with `text`: the words in the picture, read on the computer,
     /// with points to act on them, instead of the picture itself.
     fn read_text(

@@ -23,8 +23,52 @@ const MAX_STEPS: usize = 40;
 const FIND_BASE: u32 = 4_000_000_000;
 /// Mouse wheel notches for one page of scrolling at a point.
 const NOTCHES_PER_PAGE: u32 = 5;
-/// Stays well inside common client tool timeouts.
+/// How long a batch may run unless the caller says otherwise: well inside
+/// common client tool timeouts, since a client that gives up does not stop it.
 const BATCH_LIMIT: Duration = Duration::from_secs(25);
+/// The range a caller may choose with `limit`, in seconds.
+const LIMIT_RANGE: (u64, u64) = (5, 600);
+/// After typing, how long an app may take per character to show it, beyond a
+/// fixed allowance. Editors built on web pages can take tens of seconds.
+const CATCH_UP_BASE: Duration = Duration::from_millis(1000);
+const CATCH_UP_PER_CHAR: Duration = Duration::from_millis(40);
+const CATCH_UP_MAX: Duration = Duration::from_secs(90);
+/// Pastes go through the clipboard and can land after the next key.
+const PASTE_CATCH_UP: Duration = Duration::from_secs(4);
+/// Routes that hand text over directly, so it is in place when they return.
+const DIRECT_TEXT: [&str; 3] = ["postchar", "value", "value-append"];
+
+/// Shortcuts that paste, whose text the app inserts later.
+fn pastes(combo: &str) -> bool {
+    let combo = combo.to_ascii_lowercase().replace(' ', "");
+    matches!(
+        combo.as_str(),
+        "ctrl+v" | "control+v" | "shift+insert" | "ctrl+shift+v" | "control+shift+v"
+    )
+}
+
+/// How long to wait for an app to show what was typed or pasted.
+fn catch_up(step: &Step, rung: &str, left: Duration) -> Option<Settle> {
+    // An app busy with a long text may not redraw for a moment after it
+    // starts, so long texts are watched a little longer before calling it done.
+    let (minimum, maximum) = match step {
+        Step::Type { text, .. } if !DIRECT_TEXT.contains(&rung) => {
+            let chars = text.chars().count() as u32;
+            (
+                (Duration::from_millis(120) + Duration::from_millis(2) * chars)
+                    .min(Duration::from_millis(1500)),
+                (CATCH_UP_BASE + CATCH_UP_PER_CHAR * chars).min(CATCH_UP_MAX),
+            )
+        }
+        Step::Key { combo, .. } if pastes(combo) => (Duration::from_millis(200), PASTE_CATCH_UP),
+        _ => return None,
+    };
+    Some(Settle {
+        minimum: minimum.min(left),
+        gap: Duration::from_millis(350),
+        maximum: maximum.min(left),
+    })
+}
 
 /// Between the steps of a batch a short gap is enough; the last step is followed
 /// by the read the caller sees, so it waits longer.
@@ -38,6 +82,29 @@ const SETTLE_LAST: Settle = Settle {
     gap: Duration::from_millis(90),
     maximum: Duration::from_millis(2000),
 };
+
+/// Whether a point lies on any of these rectangles.
+fn on(surfaces: &[crate::Rect], (x, y): Point) -> bool {
+    surfaces
+        .iter()
+        .any(|r| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h)
+}
+
+/// About how long the pen takes over these strokes.
+fn pen_time(strokes: &[Vec<Point>]) -> Duration {
+    let length: f64 = strokes
+        .iter()
+        .flat_map(|s| s.windows(2))
+        .map(|pair| {
+            let (dx, dy) = (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1);
+            f64::from(dx).hypot(f64::from(dy))
+        })
+        .sum();
+    // Each stroke also comes into range, lifts and pauses.
+    Duration::from_secs_f64(
+        length / crate::platform::PEN_PIXELS_PER_SECOND + 0.1 * strokes.len() as f64,
+    )
+}
 
 /// A step for messages, naming descriptors as written.
 fn describe(step: &Step, finds: &[Find]) -> String {
@@ -64,8 +131,16 @@ struct Batch<'a> {
     behaviour: Behaviour,
     control: Option<Box<dyn Control>>,
     start: Instant,
+    /// How long the batch may run; no step starts after it.
+    limit: Duration,
     /// The batch's descriptors, by `FIND_BASE + index`.
     finds: Vec<Find>,
+}
+
+impl Batch<'_> {
+    fn left(&self) -> Duration {
+        self.limit.saturating_sub(self.start.elapsed())
+    }
 }
 
 impl Engine {
@@ -182,6 +257,21 @@ impl Engine {
         if !matches!(observe, "delta" | "state" | "none") {
             return Err("obs is delta, state or none".into());
         }
+        let limit = match &params["limit"] {
+            Value::Null => BATCH_LIMIT,
+            value => {
+                let seconds = value
+                    .as_u64()
+                    .filter(|s| (LIMIT_RANGE.0..=LIMIT_RANGE.1).contains(s))
+                    .ok_or_else(|| {
+                        format!(
+                            "limit is whole seconds from {} to {}",
+                            LIMIT_RANGE.0, LIMIT_RANGE.1
+                        )
+                    })?;
+                Duration::from_secs(seconds)
+            }
+        };
         // Reject a malformed batch before any of it runs. Descriptors wait for
         // their step: what they name may appear only after earlier steps.
         let mut finds: Vec<Find> = Vec::new();
@@ -243,6 +333,7 @@ impl Engine {
             behaviour,
             control,
             start: Instant::now(),
+            limit,
             finds,
         };
         let mut rungs: Vec<String> = Vec::new();
@@ -254,11 +345,16 @@ impl Engine {
                 failure = Some((i, describe(step, &batch.finds), e));
                 break;
             }
-            if batch.start.elapsed() > BATCH_LIMIT {
+            if batch.left().is_zero() {
                 failure = Some((
                     i,
                     describe(step, &batch.finds),
-                    "timeout: batch took too long".into(),
+                    format!(
+                        "timeout: not started, the batch used its {} s; steps {}-{} did not run, send them again",
+                        batch.limit.as_secs(),
+                        i + 1,
+                        parsed.len()
+                    ),
                 ));
                 break;
             }
@@ -414,11 +510,35 @@ impl Engine {
                 Picture::to_screen(origin, scale, x, y)
             }
         };
-        let r = now.rect;
-        if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h {
+        if !on(&self.surfaces(window, &now), (x, y)) {
             return Err(Refusal::new("outside", "that point is not in the window"));
         }
         Ok((x, y))
+    }
+
+    /// Whether a screen point is on one of the window's open dialogs.
+    fn on_dialog(&mut self, window: WindowId, at: Point) -> bool {
+        let popups = self.platform.popups(window);
+        let rects: Vec<crate::Rect> = popups
+            .into_iter()
+            .filter_map(|p| self.platform.window(p))
+            .map(|p| p.rect)
+            .collect();
+        on(&rects, at)
+    }
+
+    /// The window's frame and those of its open dialogs, which may reach past
+    /// it: where a point may be.
+    fn surfaces(&mut self, window: WindowId, info: &WindowInfo) -> Vec<crate::Rect> {
+        let mut rects = vec![info.rect];
+        let popups = self.platform.popups(window);
+        rects.extend(
+            popups
+                .into_iter()
+                .filter_map(|p| self.platform.window(p))
+                .map(|p| p.rect),
+        );
+        rects
     }
 
     /// Screen points for pen strokes: percent of an element's box, or pixels
@@ -445,11 +565,10 @@ impl Engine {
             .reveal(handle)
             .filter(|r| !r.is_empty())
             .ok_or_else(|| Refusal::new("no_area", "element has no area on screen"))?;
-        let window = self
+        let now = self
             .platform
             .window(batch.info.id)
-            .ok_or_else(|| Refusal::new("gone", "the window closed"))?
-            .rect;
+            .ok_or_else(|| Refusal::new("gone", "the window closed"))?;
         // Kept a pixel inside the box, so 100% stays on the element.
         let place = |(px, py): (f64, f64)| -> Point {
             (
@@ -461,10 +580,8 @@ impl Engine {
             .iter()
             .map(|s| s.iter().copied().map(place).collect())
             .collect();
-        let outside = points.iter().flatten().any(|&(x, y)| {
-            x < window.x || y < window.y || x >= window.x + window.w || y >= window.y + window.h
-        });
-        if outside {
+        let surfaces = self.surfaces(batch.info.id, &now);
+        if points.iter().flatten().any(|&at| !on(&surfaces, at)) {
             return Err(Refusal::new(
                 "outside",
                 "part of the element is outside the window; scroll it into view",
@@ -515,37 +632,49 @@ impl Engine {
             .protect_focus
             .then(|| self.platform.guard(window));
         let done = match step {
+            Step::Click { with, .. } if with.any() && !rules.real_input => {
+                return Err(Refusal::new(
+                    "needs_foreground",
+                    "shift and ctrl clicks need the real pointer; use takeover, handsoff or \
+                     separate mode",
+                ));
+            }
             Step::Click {
                 at: At::Ref(r),
                 button,
                 count,
+                with,
             } => {
                 let handle = self.target(batch, *r)?;
                 let elements = self.elements(batch)?;
-                if *button == Button::Left && *count == 1 {
+                if *button == Button::Left && *count == 1 && !with.any() {
                     elements.press(handle, rules)
                 } else {
-                    elements.click(handle, *button, *count, rules)
+                    elements.click(handle, *button, *count, *with, rules)
                 }
             }
             Step::Click {
                 at: at @ At::Pixel(..),
                 button,
                 count,
+                with,
             } => {
                 let (sx, sy) = self.point(batch, *at)?;
-                if !enabled {
+                if !enabled && !self.on_dialog(window, (sx, sy)) {
                     return Err(Refusal::new("behind_modal", "a dialog blocks this window"));
                 }
                 self.platform
-                    .click_at(window, sx, sy, *button, *count, rules)
+                    .click_at(window, sx, sy, *button, *count, *with, rules)
+            }
+            Step::Select { from, to } => {
+                let (from, to) = (self.target(batch, *from)?, self.target(batch, *to)?);
+                self.elements(batch)?.select_text(from, to)
             }
             Step::Type { target, text } => {
                 let handle = match target {
                     Some(r) => Some(self.target(batch, *r)?),
-                    None if !enabled => {
-                        return Err(Refusal::new("behind_modal", "give the ref to type into"))
-                    }
+                    // With a dialog open, keys go to the field focused in it,
+                    // as they would for a person.
                     None => {
                         self.follow_dialogs(batch)?;
                         None
@@ -579,6 +708,14 @@ impl Engine {
                     .unwrap_or(1);
                 let used = self.elements(batch)?.tab_to(handle, estimate, rules)?;
                 return self.settled(watch, guard, settle, format!("tab{used:+}"));
+            }
+            Step::Scroll {
+                at: At::Ref(target),
+                pages: 0,
+                ..
+            } => {
+                let handle = self.target(batch, *target)?;
+                self.elements(batch)?.show(handle, rules)
             }
             Step::Scroll {
                 at: At::Ref(target),
@@ -688,11 +825,31 @@ impl Engine {
             }
             Step::Draw { within, strokes } => {
                 let strokes = self.pen_points(batch, *within, strokes)?;
+                let needed = pen_time(&strokes);
+                if needed > batch.left() {
+                    return Err(Refusal::new(
+                        "too_long",
+                        format!(
+                            "not started: this drawing takes about {} s and the batch has {} s \
+                             left; send it in a call of its own, split it, or raise limit",
+                            needed.as_secs() + 1,
+                            batch.left().as_secs()
+                        ),
+                    ));
+                }
                 self.platform
                     .gesture(window, &Gesture::Draw { strokes }, rules)
             }
             Step::Wait { .. } => unreachable!("handled above"),
         }?;
+        // Typing and pasting return once the input is sent; the app may still
+        // be working through it. Later steps that bypass the keyboard (invoke,
+        // set, reads, pictures) would overtake it.
+        if let Some(timing) = catch_up(step, done, batch.left()) {
+            if !self.platform.wait_unchanged(front, timing) {
+                return self.settled(watch, guard, settle, format!("{done}-busy"));
+            }
+        }
         self.settled(watch, guard, settle, done.to_string())
     }
 
@@ -720,7 +877,7 @@ impl Engine {
         let limit = Duration::from_secs(seconds);
         let session = &batch.call.session;
         loop {
-            let left = BATCH_LIMIT.saturating_sub(batch.start.elapsed());
+            let left = batch.left();
             let mut watch = self.platform.watch(batch.info.pid);
             if matches!(condition, Condition::Idle) {
                 let quiet = watch.settle(

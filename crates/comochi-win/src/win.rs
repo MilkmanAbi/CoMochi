@@ -234,15 +234,36 @@ pub fn screen_locked() -> bool {
 }
 
 /// Starts a program without asking for focus. Apps are free to activate
-/// themselves anyway.
-pub fn launch(program: &str) -> Result<(), String> {
+/// themselves anyway. The arguments are checked again here, against the same
+/// allowlist the engine used; `profile` adds the app's own profile folder.
+pub fn launch(
+    program: &str,
+    args: &[String],
+    profile: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let app = comochi_core::policy::normalize(program);
+    comochi_core::launch::check_args(&app, args).map_err(|e| format!("denied: {e}"))?;
+    let mut all = profile.map_or_else(Vec::new, |dir| {
+        comochi_core::launch::profile_args(&app, dir)
+    });
+    all.extend(args.iter().cloned());
+    let parameters: String = all
+        .iter()
+        .map(|a| crate::session::quoted(a))
+        .collect::<Vec<_>>()
+        .join(" ");
     let file: Vec<u16> = program.encode_utf16().chain([0]).collect();
+    let parameters: Vec<u16> = parameters.encode_utf16().chain([0]).collect();
     let result = unsafe {
         ShellExecuteW(
             None,
             PCWSTR::null(),
             PCWSTR(file.as_ptr()),
-            PCWSTR::null(),
+            if all.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(parameters.as_ptr())
+            },
             PCWSTR::null(),
             SW_SHOWNOACTIVATE,
         )

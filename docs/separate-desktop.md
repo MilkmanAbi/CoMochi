@@ -16,8 +16,11 @@ mochictl mode separate
 1. **Once:** Windows asks for administrator approval to enable child sessions.
 2. A window titled "CoMochi separate desktop" opens. Windows may ask you to sign
    in. That box is yours: CoMochi never sees or stores what you type.
-3. When the desktop is up, the agent's `apps`, `state`, `look` and `act` happen
-   there. `apps --open` starts programs there.
+3. When the desktop is up, CoMochi starts its helper inside it. Windows may
+   still be finishing the sign-in when the desktop first appears, so the helper
+   is started a few seconds after that, and again (up to five times) if it does
+   not answer. Then the agent's `apps`, `state`, `look` and `act` happen there,
+   and `apps --open` starts programs there.
 
 The window is for watching. It takes focus only when you click it. Closing or
 minimizing it just hides it (a truly minimized viewer would stop input); show it
@@ -33,8 +36,16 @@ closes everything in it. Stopping the daemon ends it too.
 - It is the same user account: the agent there can reach your files as your apps
   can. It separates input and screen, not data.
 - Some of your startup programs start a second time there.
-- Apps that allow only one instance per user may open on your desktop instead, or
-  refuse to start there.
+- Apps that run once per user would open on your desktop instead. Browsers
+  (Edge, Chrome, Brave, Vivaldi, Firefox) and VS Code therefore start there with a
+  profile of their own, kept in `separate\profiles` in CoMochi's folder, so the
+  agent's browser has none of your sign-ins, history or tabs. Apps that cannot be
+  kept apart this way (Notepad, Teams, Spotify and others) are refused there while
+  you have them open.
+- Links, files and launches can still be handed to an app on your desktop. After
+  each `act` or `open` in the separate desktop, the main daemon checks your
+  desktop for a window that opened or changed meanwhile, and warns the agent so
+  it tells you.
 - Clipboard, drive and printer sharing between the two are switched off.
 - While it exists, Windows may not lock normally or restart until it is ended.
 - It uses Windows' Remote Desktop components on this machine only. Enabling child
