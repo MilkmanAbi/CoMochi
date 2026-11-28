@@ -93,6 +93,20 @@ array form (`mochictl act 1 --steps '[["type",4,"a\nb"]]'`, or `--steps @file`).
 All steps are checked before any runs. The batch stops at the first failure and
 says which step and why. A batch is cut off after 25 seconds.
 
+### Gestures
+
+Offered, inside the agent's window: wheel at a point, drag, hover, tap, double
+tap, press and hold, one- to four-finger swipes, pinch, rotate. Touch is
+injected, so no touch screen is needed.
+
+Not offered on purpose: swipes from a screen edge, three- and four-finger
+swipes and taps (switching apps, desktops, showing the desktop), and the
+Windows key. These drive the Windows shell rather than an app, and could hide
+the person's work or switch desktops under them. Microsoft's list:
+[Touch gestures for Windows](https://support.microsoft.com/help/17209).
+
+Not yet offered: the pen (signatures, drawing apps).
+
 ## assist
 
 `w` (the window) and `steps`, up to 20. See [assist.md](assist.md).

@@ -108,7 +108,8 @@ Calls are carried out one at a time. In separate mode, `apps`, `state`, `look` a
 ### Cards are real windows
 
 - **Decision:** message cards are ordinary windows with ordinary buttons.
-- **Why:** screen readers, the keyboard and one click all work on them.
+- **Why:** screen readers can read and press them, and one click answers.
+- **Limit:** they never take focus, so Tab does not reach them.
 - **Rejected:** Windows toast notifications (an unpackaged program needs an
   installed Start-menu shortcut for them); drawn-only cards (invisible to
   screen readers).

@@ -50,8 +50,9 @@ running, the text goes to it instead, so two voices never talk at once.
 Zoom and colour filters end when CoMochi does, even if it crashes. While real
 input is used (takeover, handsoff), zoom steps aside for the action and comes
 back after it, because clicks land where they would without magnification.
-CoMochi will not zoom over Windows Magnifier or change colours while the
-Backdrop colour filter runs.
+CoMochi will not zoom over Windows Magnifier, and will not change colours while
+another program (Windows' own colour filters, Backdrop) has them changed.
+Captions and cards grow with the Windows text size setting.
 
 ## notify
 
