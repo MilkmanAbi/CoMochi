@@ -1,15 +1,27 @@
-//! The tray icon, drawn in code: a mochi, pink when it is keeping the computer
-//! awake or an agent is stopped.
+//! The tray icon: the CoMochi mochi, with a small dot when it is keeping the
+//! computer awake (pink) or an agent is stopped (amber).
+//!
+//! The pictures come from `assets/tray-*.png`, made by `assets/make-assets.py`
+//! with a bolder outline so the mochi still reads at 16 pixels.
 
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, HGDIOBJ,
 };
-use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, GetSystemMetrics, HICON, ICONINFO, SM_CXSMICON,
+};
 
-const SIZE: i32 = 32;
-/// Samples per pixel in each direction, for smooth edges.
-const SAMPLES: i32 = 4;
+/// The mochi at each size Windows asks for, smallest first.
+const PICTURES: [(u32, &[u8]); 7] = [
+    (16, include_bytes!("../../../../assets/tray-16.png")),
+    (20, include_bytes!("../../../../assets/tray-20.png")),
+    (24, include_bytes!("../../../../assets/tray-24.png")),
+    (32, include_bytes!("../../../../assets/tray-32.png")),
+    (40, include_bytes!("../../../../assets/tray-40.png")),
+    (48, include_bytes!("../../../../assets/tray-48.png")),
+    (64, include_bytes!("../../../../assets/tray-64.png")),
+];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look {
@@ -21,32 +33,61 @@ pub enum Look {
     Stopped,
 }
 
-/// The colour at a point of a 1x1 canvas, or `None` outside the shape.
-fn colour(x: f32, y: f32, look: Look) -> Option<[u8; 3]> {
-    let inside = |cx: f32, cy: f32, rx: f32, ry: f32| {
-        ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0
+/// The dot for a look: its colour, or none.
+fn dot(look: Look) -> Option<[u8; 3]> {
+    match look {
+        Look::Plain => None,
+        Look::Busy => Some([240, 120, 150]),
+        Look::Stopped => Some([245, 166, 35]),
+    }
+}
+
+/// The mochi as RGBA pixels at `size` (the nearest picture at or above it,
+/// scaled), with the look's dot in the bottom right corner.
+fn pixels(size: u32, look: Look) -> Vec<[u8; 4]> {
+    let (_, bytes) = PICTURES
+        .iter()
+        .find(|(s, _)| *s >= size)
+        .unwrap_or(&PICTURES[PICTURES.len() - 1]);
+    let picture = image::load_from_memory(bytes)
+        .map(|p| p.to_rgba8())
+        .unwrap_or_else(|_| image::RgbaImage::new(size, size));
+    let picture = if picture.width() == size {
+        picture
+    } else {
+        image::imageops::resize(&picture, size, size, image::imageops::FilterType::Triangle)
     };
-    // A soft dome with a flat bottom.
-    if !(inside(0.5, 0.56, 0.47, 0.40) && y < 0.90) {
-        return None;
+    let mut out: Vec<[u8; 4]> = picture.pixels().map(|p| p.0).collect();
+    if let Some([r, g, b]) = dot(look) {
+        let s = size as f32;
+        let (cx, cy, radius) = (s * 0.76, s * 0.76, s * 0.22);
+        for (i, pixel) in out.iter_mut().enumerate() {
+            let (x, y) = (
+                (i as u32 % size) as f32 + 0.5,
+                (i as u32 / size) as f32 + 0.5,
+            );
+            let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+            if d <= radius {
+                // A white ring keeps the dot apart from the mochi.
+                *pixel = if d > radius - s * 0.07 {
+                    [255, 255, 255, 255]
+                } else {
+                    [r, g, b, 255]
+                };
+            }
+        }
     }
-    // Eyes.
-    if inside(0.36, 0.55, 0.05, 0.07) || inside(0.64, 0.55, 0.05, 0.07) {
-        return Some([60, 42, 48]);
-    }
-    Some(match look {
-        Look::Plain => [250, 244, 236],
-        Look::Busy => [255, 184, 196],
-        Look::Stopped => [255, 196, 92],
-    })
+    out
 }
 
 pub fn create(look: Look) -> Option<HICON> {
+    // SAFETY: plain query.
+    let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: SIZE,
-            biHeight: -SIZE,
+            biWidth: size,
+            biHeight: -size,
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB.0,
@@ -54,34 +95,19 @@ pub fn create(look: Look) -> Option<HICON> {
         },
         ..Default::default()
     };
+    let rgba = pixels(size as u32, look);
     unsafe {
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
         let image = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
         if bits.is_null() {
             return None;
         }
-        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (SIZE * SIZE) as usize);
-        for (i, pixel) in pixels.iter_mut().enumerate() {
-            let (px, py) = (i as i32 % SIZE, i as i32 / SIZE);
-            let mut sum = [0u32; 3];
-            let mut covered = 0;
-            for s in 0..SAMPLES * SAMPLES {
-                let at =
-                    |p: i32, n: i32| (p as f32 + (n as f32 + 0.5) / SAMPLES as f32) / SIZE as f32;
-                if let Some(c) = colour(at(px, s % SAMPLES), at(py, s / SAMPLES), look) {
-                    covered += 1;
-                    for (total, part) in sum.iter_mut().zip(c) {
-                        *total += u32::from(part);
-                    }
-                }
-            }
-            // Icons take colour premultiplied by opacity.
-            let all = (SAMPLES * SAMPLES) as u32;
-            let alpha = covered * 255 / all;
-            let [r, g, b] = sum.map(|v| v / all);
-            *pixel = (alpha << 24) | (r << 16) | (g << 8) | b;
+        let target = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (size * size) as usize);
+        for (pixel, [r, g, b, a]) in target.iter_mut().zip(rgba) {
+            *pixel =
+                (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
         }
-        let mask = CreateBitmap(SIZE, SIZE, 1, 1, None);
+        let mask = CreateBitmap(size, size, 1, 1, None);
         let icon = CreateIconIndirect(&ICONINFO {
             fIcon: true.into(),
             xHotspot: 0,
@@ -101,14 +127,23 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
     #[test]
-    fn every_look_makes_an_icon_with_a_shape() {
+    fn every_look_makes_an_icon_of_the_mochi() {
         for look in [Look::Plain, Look::Busy, Look::Stopped] {
-            assert!(colour(0.5, 0.5, look).is_some());
-            assert!(colour(0.02, 0.02, look).is_none());
+            for size in [16, 20, 32, 48] {
+                let p = pixels(size, look);
+                assert_eq!(p.len(), (size * size) as usize);
+                // Drawn in the middle, see-through in the corner.
+                assert!(p[(size * size / 2 + size / 2) as usize][3] > 200, "{size}");
+                assert_eq!(p[0][3], 0, "{size}");
+            }
             let icon = create(look).expect("an icon");
             unsafe {
                 let _ = DestroyIcon(icon);
             }
         }
+        // The dot shows only when something is going on.
+        let corner = |look| pixels(32, look)[(24 * 32 + 24) as usize];
+        assert_ne!(corner(Look::Busy), corner(Look::Plain));
+        assert_ne!(corner(Look::Stopped), corner(Look::Busy));
     }
 }

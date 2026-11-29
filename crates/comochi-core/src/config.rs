@@ -9,17 +9,22 @@ use std::path::Path;
 #[serde(rename_all = "lowercase")]
 pub enum Approval {
     /// Show a dialog the first time.
-    #[default]
     Ask,
     /// Do not ask.
+    #[default]
     Allow,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Before an agent first uses an app.
+    /// Before an agent first uses an app. Allow by default.
     pub approval: Approval,
+    /// File Explorer, Task Manager, Start and search may be driven, although
+    /// they can start any program. On by default.
+    pub launchers: bool,
+    /// Shells, terminals and script hosts may be used. On by default.
+    pub shells: bool,
     /// If set, no other app exists as far as agents are concerned.
     pub only: Option<Vec<String>>,
     /// Mode when the daemon starts.
@@ -78,7 +83,9 @@ impl Default for NotifySettings {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            approval: Approval::Ask,
+            approval: Approval::Allow,
+            launchers: true,
+            shells: true,
             only: None,
             mode: Mode::Takeover,
             lock_mode: false,
@@ -125,7 +132,9 @@ mod tests {
         let config = Config::load(&file).unwrap();
         assert_eq!(config.mode, Mode::Background);
         assert!(config.lock_mode);
-        assert_eq!(config.approval, Approval::Ask);
+        // Open by default: no asking, launchers and shells allowed.
+        assert_eq!(config.approval, Approval::Allow);
+        assert!(config.launchers && config.shells);
         // The separate desktop is open unless the person says otherwise.
         assert_eq!(config.separate, SeparateSettings::default());
         assert_eq!(config.separate.approval, Approval::Allow);

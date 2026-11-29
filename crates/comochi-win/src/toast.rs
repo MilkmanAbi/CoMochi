@@ -161,7 +161,7 @@ pub fn start(home: &Path) {
     SHARED.get_or_init(|| {
         let (tx, rx) = mpsc::channel();
         let thread_identity = identity.clone();
-        let icon = home.join("comochi.png");
+        let icon = home.join("comochi-logo.png");
         std::thread::spawn(move || run(rx, thread_identity, icon));
         Shared {
             orders: Mutex::new(tx),
@@ -423,38 +423,18 @@ fn unregister(identity: &Identity) {
     }
 }
 
-/// The mochi of the tray, as the notifications' picture.
+/// The CoMochi mochi, as the notifications' picture.
+const ICON: &[u8] = include_bytes!("../../../assets/comochi-256.png");
+
+/// Puts the notifications' picture in place, replacing an older one.
 fn write_icon(path: &PathBuf) {
-    if path.exists() {
+    if std::fs::read(path).is_ok_and(|now| now == ICON) {
         return;
     }
-    const SIZE: u32 = 64;
-    let inside = |x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32| {
-        ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.0
-    };
-    let image = image::RgbaImage::from_fn(SIZE, SIZE, |px, py| {
-        let mut sum = [0u32; 4];
-        for s in 0..16 {
-            let x = (px as f32 + (s % 4) as f32 / 4.0 + 0.125) / SIZE as f32;
-            let y = (py as f32 + (s / 4) as f32 / 4.0 + 0.125) / SIZE as f32;
-            if inside(x, y, 0.5, 0.56, 0.47, 0.40) && y < 0.90 {
-                let eye =
-                    inside(x, y, 0.36, 0.55, 0.05, 0.07) || inside(x, y, 0.64, 0.55, 0.05, 0.07);
-                let c = if eye { [60, 42, 48] } else { [250, 244, 236] };
-                for i in 0..3 {
-                    sum[i] += c[i];
-                }
-                sum[3] += 255;
-            }
-        }
-        let covered = sum[3] / 255;
-        let rgb = |i: usize| sum[i].checked_div(covered).unwrap_or(0) as u8;
-        image::Rgba([rgb(0), rgb(1), rgb(2), (sum[3] / 16) as u8])
-    });
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = image.save_with_format(path, image::ImageFormat::Png);
+    let _ = std::fs::write(path, ICON);
 }
 
 // ---- Button presses -------------------------------------------------------------

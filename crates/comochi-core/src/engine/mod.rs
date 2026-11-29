@@ -404,7 +404,12 @@ impl Engine {
             } else {
                 call.config.approval == Approval::Ask
             },
-            launchers: self.worker && call.config.separate.launchers,
+            launchers: if self.worker {
+                call.config.separate.launchers
+            } else {
+                call.config.launchers
+            },
+            shells: call.config.shells,
         };
         self.policy
             .check(&caller, &mut self.approvals, app, pid, need)

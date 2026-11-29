@@ -250,6 +250,8 @@ fn create_window(class: &[u16]) -> Result<HWND, String> {
             hInstance: instance.into(),
             lpszClassName: PCWSTR(class.as_ptr()),
             hCursor: LoadCursorW(None, IDC_ARROW).map_err(|e| e.message())?,
+            // The program's own icon (resource 1, see crates/build-icon.rs).
+            hIcon: LoadIconW(Some(instance.into()), PCWSTR(1 as _)).unwrap_or_default(),
             ..Default::default()
         };
         RegisterClassW(&definition);

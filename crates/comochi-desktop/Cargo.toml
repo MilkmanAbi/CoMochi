@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 comochi-ipc = { workspace = true }
+image = { workspace = true }
 comochi-proto = { workspace = true }
 comochi-win = { workspace = true }
 serde_json = { workspace = true }

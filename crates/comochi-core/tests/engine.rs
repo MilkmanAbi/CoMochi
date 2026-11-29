@@ -640,8 +640,10 @@ impl Drop for Rig {
     }
 }
 
+/// No asking, with shells off so the `cmd.exe` window stands for an app that
+/// is off limits.
 fn allow() -> Value {
-    json!({"approval": "allow"})
+    json!({"approval": "allow", "shells": false})
 }
 
 #[test]
@@ -790,7 +792,7 @@ fn a_locked_mode_cannot_be_changed_by_an_agent() {
 
 #[test]
 fn approval_is_asked_of_the_person_and_a_session_can_only_narrow() {
-    let mut rig = Rig::new("approval", json!({}));
+    let mut rig = Rig::new("approval", json!({"approval": "ask"}));
     rig.ok("apps", json!({}));
     rig.person.will(&[Answer::Deny]);
     rig.fails("state", json!({"w": 1}), "does not allow form.exe");
@@ -1694,9 +1696,13 @@ fn the_separate_desktop_is_open_by_default() {
     let folder = std::env::temp_dir().join(format!("comochi-e-open-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    // No settings at all: on the person's desktop, apps are asked about and
-    // File Explorer cannot be driven.
-    std::fs::write(folder.join("config.json"), "{}").unwrap();
+    // Strict settings on the person's desktop: apps are asked about and File
+    // Explorer cannot be driven.
+    std::fs::write(
+        folder.join("config.json"),
+        r#"{"approval": "ask", "launchers": false}"#,
+    )
+    .unwrap();
     let mut desk = Rig::open(folder.clone(), Shared::default(), None);
     desk.person.will(&[Answer::Session]);
     let text = desk.fails(
@@ -1725,8 +1731,8 @@ fn the_separate_desktop_is_open_by_default() {
     let log = rig.log().join("\n");
     assert!(log.contains("launch explorer.exe"), "{log}");
     assert!(log.contains("launch msedge.exe"), "{log}");
-    // Shells stay off limits there too.
-    rig.fails("apps", json!({"open": "cmd"}), "off limits");
+    // The never list holds there too.
+    rig.fails("apps", json!({"open": "consent"}), "off limits");
 
     // The person can close it again.
     std::fs::write(
@@ -1740,4 +1746,25 @@ fn the_separate_desktop_is_open_by_default() {
         "can start other programs",
     );
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn with_no_settings_everything_but_the_never_list_is_open() {
+    let mut rig = Rig::new("defaults", json!({}));
+    // Shells and launchers too, with nothing asked.
+    let apps = rig.ok("apps", json!({}));
+    assert!(apps.contains("cmd \"secret title\""), "{apps}");
+    rig.ok("state", json!({"w": 3}));
+    rig.call("apps", json!({"open": "explorer"}));
+    rig.call("apps", json!({"open": "cmd"}));
+    assert!(rig.person.asked().is_empty());
+    let log = rig.log().join(
+        "
+",
+    );
+    assert!(log.contains("launch explorer.exe"), "{log}");
+    assert!(log.contains("launch cmd.exe"), "{log}");
+    // The never list holds.
+    rig.fails("apps", json!({"open": "mochid"}), "off limits");
+    rig.fails("apps", json!({"open": "consent"}), "off limits");
 }

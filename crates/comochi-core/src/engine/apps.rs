@@ -31,6 +31,7 @@ impl Engine {
             ],
             ask: false,
             launchers: false,
+            shells: call.config.shells,
         };
         Policy::blocked(&caller, &info.app, Some(info.pid))
     }

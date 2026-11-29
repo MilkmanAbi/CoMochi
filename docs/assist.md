@@ -173,7 +173,7 @@ Windows shows notifications only from programs it knows. On first use CoMochi
 registers itself for the current user (no administrator needed) under
 `HKCU\Software\Classes\AppUserModelId\CoMochi`, with a COM class Windows calls
 when a button is pressed; if no daemon is running then, Windows starts one.
-Its picture is `comochi.png` in the data folder.
+Its picture is `comochi-logo.png` in the data folder (the CoMochi mochi from `assets/`).
 
 Settings in `config.json`:
 

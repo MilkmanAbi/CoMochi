@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/comochi-256.png" width="160" alt="CoMochi, a mochi eating dango"></p>
+
 # CoMochi
 
 Let an AI agent use the apps on your Windows PC, in a way that fits how you want
@@ -36,7 +38,14 @@ Early version, Windows 11 only. Read [Limits](#limits) before relying on it.
 
 ## Get started
 
-Needs a stable Rust toolchain (MSVC).
+**Install:** download `CoMochi-Setup-<version>-x64.exe`, or `-arm64.exe` for
+ARM PCs such as Snapdragon laptops, from
+[Releases](https://github.com/MilkmanAbi/CoMochi/releases). It installs for
+your account only, with no administrator rights. It can add CoMochi to your
+PATH so agents can run `mochictl` from any terminal, and can start the tray icon
+when you sign in. Uninstalling leaves your settings in `%LOCALAPPDATA%\CoMochi`.
+
+**Or build it yourself.** Building needs a stable Rust toolchain (MSVC).
 
 ```
 cargo build --release
@@ -132,17 +141,21 @@ start other programs, through a file dialog, a built-in terminal or a script
 runner. An agent that can run any command on your account does not need CoMochi
 to misbehave.
 
-- The first time an agent uses an app, a dialog on your screen asks you. The
-  answer never passes through the agent, and rules are checked before every step.
-- Shells, script hosts, password managers, security prompts, the registry editor,
-  CoMochi itself and the programs that launched the agent are off limits.
-- Explorer, the Start menu, search and Task Manager can start any program, so
-  they are view only unless you write `full` for them in `policy.json`.
-- The separate desktop is the exception, because it is the agent's own. There,
-  agents open and use apps without asking, File Explorer included. Your
-  `policy.json` rules and the off-limits list still apply, and
-  `"separate": {"approval": "ask", "launchers": false}` in `config.json` makes
-  it as strict as your own desktop. It is still your account and your files.
+- **Open by default.** Agents use any app without asking, including File
+  Explorer, terminals and shells. That is what most people expect of an agent
+  on their own PC. Rules are checked before every step.
+- **Always off limits**, whatever the settings: security prompts (UAC,
+  credential boxes, the lock screen), password managers, CoMochi itself, and
+  the agent's own host program and the processes that launched it.
+- **Tightening it** takes three settings in `config.json`:
+  - `"approval": "ask"` shows a dialog on your screen the first time an agent
+    uses an app. The answer never passes through the agent.
+  - `"shells": false` puts terminals and script hosts off limits.
+  - `"launchers": false` makes Explorer, Start, search and Task Manager view
+    only.
+
+  The separate desktop has its own `"separate"` settings. `policy.json` can
+  deny or limit single apps.
 - Real input is sent only when the target window is in front and under the
   pointer. Shortcuts that reach the Windows shell (Win key, Alt+Tab, Ctrl+Esc)
   are refused.
@@ -187,6 +200,12 @@ to misbehave.
 ```
 cargo test
 ```
+
+Installers: `powershell -File installer\build.ps1` builds the x64 and arm64
+programs and both Inno Setup installers into `dist\`. This needs the
+`aarch64-pc-windows-msvc` Rust target, the Visual Studio ARM64 C++ tools and
+Inno Setup 6. The icons in `assets\` come from `comochi.png`, made by
+`python assets\make-assets.py`.
 
 The end-to-end tests open a small test window and drive only that, in background
 mode. See [docs/development.md](docs/development.md) and

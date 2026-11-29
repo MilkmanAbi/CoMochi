@@ -10,7 +10,9 @@ Optional. All keys are optional.
 
 ```json
 {
-  "approval": "ask",
+  "approval": "allow",
+  "shells": true,
+  "launchers": true,
   "only": ["notepad", "mspaint"],
   "mode": "takeover",
   "lock_mode": false,
@@ -22,7 +24,9 @@ Optional. All keys are optional.
 
 | Key | Values | Meaning |
 |---|---|---|
-| `approval` | `ask` (default), `allow` | Ask before an agent first uses an app |
+| `approval` | `allow` (default), `ask` | Ask before an agent first uses an app |
+| `shells` | `true` (default), `false` | Terminals, shells and script hosts (cmd, PowerShell, Windows Terminal, WSL, regedit and the like) may be used |
+| `launchers` | `true` (default), `false` | File Explorer, Start, search and Task Manager may be driven; otherwise view only |
 | `only` | list of programs | Nothing else is visible or reachable |
 | `mode` | a mode | The mode when the daemon starts |
 | `lock_mode` | `true`, `false` | Agents may not change the mode |
@@ -31,12 +35,17 @@ Optional. All keys are optional.
 | `notify` | `{"sound": true, "speak": false}` | Notification sound; also read each aloud |
 | `separate` | `{"approval": "allow", "launchers": true}` (defaults) | On the separate desktop: `approval` replaces the one above there; `launchers` lets agents drive File Explorer, Start, search and Task Manager there |
 
-The separate desktop is the agent's own, apart from your screen, mouse and
-keyboard, so by default agents open and use apps there without asking,
-including File Explorer. It is still your account, with your files. Shells,
-password managers and the rest of the off-limits list stay off limits there,
-and `policy.json` rules (`view`, `deny`) still apply. Set `"approval": "ask"`
-or `"launchers": false` under `separate` to tighten it.
+CoMochi is open by default: agents use any app without asking, including File
+Explorer and terminals. A short list stays off limits whatever is set here:
+- security prompts (UAC, credential boxes, the lock screen);
+- password managers;
+- CoMochi itself;
+- the agent's own host program and the processes that launched it.
+
+`policy.json` rules (`view`, `deny`) still apply to single apps. For a stricter
+setup, use `"approval": "ask"`, `"shells": false` and `"launchers": false`.
+The separate desktop has its own `approval` and `launchers` under `separate`.
+Shells follow the top-level setting there too.
 
 It is read on every call, so a change, such as a new lock, applies at once. A file
 that cannot be understood, including a misspelled key, stops all calls except
@@ -55,8 +64,7 @@ Written when you choose "Always allow"; you can edit it.
 
 `view` means read and take pictures; `full` adds clicking and typing. Programs
 that can start other programs (Explorer, Task Manager, search) are view only
-unless set to `full` here, except on the separate desktop (see `separate`
-above). The always-off-limits list cannot be overridden. A
+unless set to `full` here, when `launchers` is off. The always-off-limits list cannot be overridden. A
 file that cannot be parsed denies every app.
 
 ## Other files

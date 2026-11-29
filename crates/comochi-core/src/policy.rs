@@ -33,29 +33,38 @@ impl Tier {
     }
 }
 
-/// Shells, secret stores, security prompts, agent hosts and CoMochi itself:
-/// driving any of these would step around every other safeguard.
-const ALWAYS_DENIED: &[&str] = &[
+/// Security prompts, secret stores, agent hosts and CoMochi itself: driving
+/// any of these would let an agent approve itself or read secrets. Off limits
+/// whatever the settings say.
+const NEVER: &[&str] = &[
     "1password.exe",
-    "alacritty.exe",
-    "bash.exe",
     "bitwarden.exe",
     "claude.exe",
-    "cmd.exe",
     "codex.exe",
     "comochi-desktop.exe",
-    "conhost.exe",
     "consent.exe",
     "credentialuibroker.exe",
-    "cscript.exe",
-    "forfiles.exe",
     "keepass.exe",
     "keepassxc.exe",
+    "lockapp.exe",
     "logonui.exe",
-    "mintty.exe",
-    "mmc.exe",
     "mochictl.exe",
     "mochid.exe",
+    "sechealthui.exe",
+    "securityhealthsystray.exe",
+];
+
+/// Shells, terminals and script hosts: allowed unless `config.json` says
+/// `"shells": false`.
+const SHELLS: &[&str] = &[
+    "alacritty.exe",
+    "bash.exe",
+    "cmd.exe",
+    "conhost.exe",
+    "cscript.exe",
+    "forfiles.exe",
+    "mintty.exe",
+    "mmc.exe",
     "msiexec.exe",
     "mshta.exe",
     "openconsole.exe",
@@ -65,8 +74,6 @@ const ALWAYS_DENIED: &[&str] = &[
     "regsvr32.exe",
     "rundll32.exe",
     "schtasks.exe",
-    "sechealthui.exe",
-    "securityhealthsystray.exe",
     "wezterm-gui.exe",
     "windowsterminal.exe",
     "wmic.exe",
@@ -76,8 +83,8 @@ const ALWAYS_DENIED: &[&str] = &[
     "wt.exe",
 ];
 
-/// Shell surfaces that can start any program. They can be read, but are driven
-/// only if the person writes `full` for them in the policy file.
+/// Shell surfaces that can start any program. Driven when `launchers` is on
+/// (the default), else view only unless the policy file says `full`.
 const VIEW_ONLY_BY_DEFAULT: &[&str] = &[
     "explorer.exe",
     "searchapp.exe",
@@ -97,8 +104,10 @@ pub struct Caller<'a> {
     /// Ask before first use of an app; otherwise allow.
     pub ask: bool,
     /// Programs that start other programs (File Explorer and the like) may be
-    /// driven without `full` in the policy file: on the separate desktop.
+    /// driven without `full` in the policy file.
     pub launchers: bool,
+    /// Shells, terminals and script hosts may be used.
+    pub shells: bool,
 }
 
 /// Grants made while the daemon runs, plus the saved ones in `policy.json`.
@@ -125,8 +134,11 @@ impl Policy {
         if !listed(caller, &app) {
             return Some(NOT_LISTED);
         }
-        if ALWAYS_DENIED.contains(&app.as_str()) {
-            return Some("shells, secret stores, security prompts and agents are off limits");
+        if NEVER.contains(&app.as_str()) {
+            return Some("security prompts, secret stores, agents and CoMochi are off limits");
+        }
+        if !caller.shells && SHELLS.contains(&app.as_str()) {
+            return Some("shells are off in config.json (\"shells\": false)");
         }
         None
     }
@@ -297,6 +309,7 @@ mod tests {
             only: [None, None],
             ask,
             launchers: false,
+            shells: false,
         }
     }
 
@@ -352,26 +365,41 @@ mod tests {
     }
 
     #[test]
-    fn shells_and_comochi_are_denied_even_when_everything_is_allowed() {
+    fn shells_follow_the_setting_and_the_never_list_holds_regardless() {
         let dir = folder("shells");
         let mut p = Policy::new(dir.join("policy.json"));
         let (mut approvals, asked) = answering(Answer::Session);
-        let c = caller(false);
-        for app in [
-            "cmd.exe",
-            "C:\\x\\PowerShell.EXE",
-            "wt",
-            "mochictl",
-            "mochid.exe",
-        ] {
+        let strict = caller(false);
+        for app in ["cmd.exe", r"C:\x\PowerShell.EXE", "wt"] {
             assert!(
-                p.check(&c, &mut approvals, app, 1, Tier::View).is_err(),
+                p.check(&strict, &mut approvals, app, 1, Tier::View)
+                    .is_err(),
                 "{app}"
             );
         }
-        assert!(p
-            .check(&c, &mut approvals, "notepad.exe", 1, Tier::Full)
-            .is_ok());
+        let open = Caller {
+            shells: true,
+            launchers: true,
+            ..caller(false)
+        };
+        for app in ["cmd.exe", r"C:\x\PowerShell.EXE", "wt", "notepad.exe"] {
+            assert!(
+                p.check(&open, &mut approvals, app, 1, Tier::Full).is_ok(),
+                "{app}"
+            );
+        }
+        for app in [
+            "mochictl",
+            "mochid.exe",
+            "consent.exe",
+            "keepassxc.exe",
+            "claude.exe",
+        ] {
+            assert!(
+                p.check(&open, &mut approvals, app, 1, Tier::View).is_err(),
+                "{app}"
+            );
+        }
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         let _ = std::fs::remove_dir_all(dir);
     }

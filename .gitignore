@@ -3,6 +3,8 @@ __pycache__/
 *.log
 *.jsonl
 *.png
+!/assets/*.png
 *.jpg
 .env
 /bench-out/
+/dist/
