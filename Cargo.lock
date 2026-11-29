@@ -142,7 +142,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "comochi-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "comochi-proto",
@@ -153,8 +153,9 @@ dependencies = [
 
 [[package]]
 name = "comochi-desktop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
+ "comochi-core",
  "comochi-ipc",
  "comochi-proto",
  "comochi-win",
@@ -166,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "comochi-ipc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "comochi-proto",
  "serde",
@@ -176,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "comochi-mcp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "comochi-proto",
  "serde_json",
@@ -184,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "comochi-proto"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -192,18 +193,19 @@ dependencies = [
 
 [[package]]
 name = "comochi-testapp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "comochi-win"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "comochi-core",
  "comochi-proto",
  "image",
+ "serde_json",
  "windows",
  "windows-core",
  "windows-numerics",
@@ -299,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "mochictl"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "clap",
@@ -313,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "mochid"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "comochi-core",
  "comochi-ipc",

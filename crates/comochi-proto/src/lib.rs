@@ -12,6 +12,7 @@ pub mod mode;
 pub mod paths;
 pub mod status;
 pub mod tools;
+pub mod update;
 pub mod viewer;
 
 pub use message::{Content, Request, Response};

@@ -18,7 +18,8 @@ Optional. All keys are optional.
   "lock_mode": false,
   "power_settings": "ask",
   "audit": true,
-  "separate": { "approval": "allow", "launchers": true }
+  "separate": { "approval": "allow", "launchers": true },
+  "updates": true
 }
 ```
 
@@ -34,6 +35,7 @@ Optional. All keys are optional.
 | `audit` | `true`, `false` | Keep the action log |
 | `notify` | `{"sound": true, "speak": false}` | Notification sound; also read each aloud |
 | `separate` | `{"approval": "allow", "launchers": true}` (defaults) | On the separate desktop: `approval` replaces the one above there; `launchers` lets agents drive File Explorer, Start, search and Task Manager there |
+| `updates` | `true` (default), `false` | The tray asks GitHub once a day whether a newer CoMochi is out. Nothing is downloaded until you choose to update (`mochictl update`) |
 
 CoMochi is open by default: agents use any app without asking, including File
 Explorer and terminals. A short list stays off limits whatever is set here:
@@ -75,6 +77,8 @@ file that cannot be parsed denies every app.
 | `power-journal.json` | Power settings changed and not yet put back |
 | `pictures\` | Screenshots saved by `mochictl look` (latest 20) |
 | `logs\` | Daemon, viewer and tray logs |
+| `update.json` | When the tray last checked for a newer version, and what it found |
+| `updates\` | The installer `mochictl update` downloads, while it runs |
 
 ## Keeping the PC awake
 

@@ -45,6 +45,14 @@ your account only, with no administrator rights. It can add CoMochi to your
 PATH so agents can run `mochictl` from any terminal, and can start the tray icon
 when you sign in. Uninstalling leaves your settings in `%LOCALAPPDATA%\CoMochi`.
 
+**Update:** run `mochictl update`, or choose *Update to CoMochi ...* in the tray
+menu. The tray checks GitHub once a day and tells you when a new version is out
+(`"updates": false` in `config.json` turns that off). The update downloads the
+installer for your PC from the latest release, checks it against the SHA-256
+GitHub lists, and installs it over the old one without questions, then starts
+the tray icon again. `mochictl update --check` only says whether one is out.
+CoMochi 0.3.0 has no updater: install 0.3.1 or later from Releases once.
+
 **Or build it yourself.** Building needs a stable Rust toolchain (MSVC).
 
 ```

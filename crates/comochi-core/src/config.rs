@@ -39,6 +39,9 @@ pub struct Config {
     /// The separate desktop: the agent's own, apart from the person's screen,
     /// mouse and keyboard, so open by default.
     pub separate: SeparateSettings,
+    /// The tray icon asks GitHub once a day whether a newer CoMochi is out.
+    /// On by default; nothing is downloaded until the person chooses to update.
+    pub updates: bool,
 }
 
 /// What agents may do on the separate desktop.
@@ -93,6 +96,7 @@ impl Default for Config {
             audit: true,
             notify: NotifySettings::default(),
             separate: SeparateSettings::default(),
+            updates: true,
         }
     }
 }

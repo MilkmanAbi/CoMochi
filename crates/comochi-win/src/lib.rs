@@ -20,6 +20,7 @@
 //! | [`toast`] | Windows notifications, their buttons, and the stop shortcut |
 //! | [`presenter`] | Implements the engine's `Presenter` from the three above |
 //! | [`logging`] | A log file for programs without a console |
+//! | [`update`] | Newer releases from GitHub, and installing them |
 
 #![cfg(windows)]
 
@@ -45,6 +46,7 @@ pub mod sound;
 pub mod speech;
 pub mod toast;
 pub mod uia;
+pub mod update;
 pub mod win;
 
 pub use platform::WindowsPlatform;

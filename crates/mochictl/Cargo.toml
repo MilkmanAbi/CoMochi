@@ -15,8 +15,10 @@ comochi-mcp = { workspace = true }
 comochi-proto = { workspace = true }
 serde_json = { workspace = true }
 
-[target.'cfg(windows)'.dev-dependencies]
+[target.'cfg(windows)'.dependencies]
 comochi-win = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Com",

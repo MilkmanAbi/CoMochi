@@ -80,14 +80,33 @@ Name: "{group}\Uninstall CoMochi"; Filename: "{uninstallexe}"
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CoMochi"; ValueData: """{app}\comochi-desktop.exe"""; Flags: uninsdeletevalue; Tasks: startup
 
+[InstallDelete]
+; Programs moved aside by an earlier update, once nothing runs them.
+Type: files; Name: "{app}\*.old"
+
+[UninstallDelete]
+Type: files; Name: "{app}\*.old"
+
 [Run]
-Filename: "{app}\comochi-desktop.exe"; Description: "Start CoMochi now"; Flags: postinstall nowait skipifsilent
+; An update (also a silent one, from "mochictl update") brings back the icon
+; if it was showing; a first install offers to start it.
+Filename: "{app}\comochi-desktop.exe"; Flags: nowait; Check: TrayWasRunning
+Filename: "{app}\comochi-desktop.exe"; Description: "Start CoMochi now"; Flags: postinstall nowait skipifsilent; Check: not TrayWasRunning
 
 [Code]
 const
   EnvironmentKey = 'Environment';
   ToastIdentity = 'Software\Classes\AppUserModelId\CoMochi';
   ToastClass = 'Software\Classes\CLSID\{5C0A3E0E-7D1F-4B7C-9A51-2F6BC0D3A11D}';
+
+var
+  { The notification-area icon was showing before the install stopped it. }
+  TrayShowing: Boolean;
+
+function TrayWasRunning: Boolean;
+begin
+  Result := TrayShowing;
+end;
 
 { Stops a running CoMochi so its files can be replaced or removed. }
 procedure StopCoMochi(Dir: String);
@@ -96,8 +115,10 @@ var
 begin
   if FileExists(Dir + '\mochictl.exe') then
     Exec(Dir + '\mochictl.exe', 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM comochi-desktop.exe', '', SW_HIDE,
-    ewWaitUntilTerminated, Code);
+  { taskkill exits with 0 only when it stopped something. }
+  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM comochi-desktop.exe', '', SW_HIDE,
+    ewWaitUntilTerminated, Code) and (Code = 0) then
+    TrayShowing := True;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM mochid.exe', '', SW_HIDE,
     ewWaitUntilTerminated, Code);
 end;
@@ -147,8 +168,33 @@ begin
   RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvironmentKey, 'Path', Path);
 end;
 
+{ Windows lets a running program's file be renamed but not replaced, so one
+  still in use (the "mochictl update" that started this install, or an agent's
+  "mochictl mcp") is moved aside; [InstallDelete] removes it next time. }
+procedure MoveAside(Path: String);
+var
+  I: Integer;
+  Spare: String;
+begin
+  if (not FileExists(Path)) or DeleteFile(Path) then
+    exit;
+  for I := 1 to 9 do
+  begin
+    Spare := Path + '.' + IntToStr(I) + '.old';
+    DeleteFile(Spare);
+    if (not FileExists(Spare)) and RenameFile(Path, Spare) then
+      exit;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+  begin
+    MoveAside(ExpandConstant('{app}\mochictl.exe'));
+    MoveAside(ExpandConstant('{app}\mochid.exe'));
+    MoveAside(ExpandConstant('{app}\comochi-desktop.exe'));
+  end;
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('path') then
     AddToPath(ExpandConstant('{app}'));
 end;

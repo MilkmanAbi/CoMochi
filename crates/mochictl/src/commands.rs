@@ -246,6 +246,15 @@ pub enum Command {
         #[arg(default_value = "other")]
         agent: Agent,
     },
+    /// Update CoMochi to the latest release on GitHub
+    Update {
+        /// Only say whether a newer version exists
+        #[arg(long)]
+        check: bool,
+        /// Hide the installer's progress window too
+        #[arg(long)]
+        quiet: bool,
+    },
     /// Serve the Model Context Protocol over input and output
     Mcp,
 }
@@ -468,6 +477,7 @@ impl Command {
             | Command::Guide
             | Command::Skill
             | Command::Connect { .. }
+            | Command::Update { .. }
             | Command::Mcp => Err("not a daemon call".into()),
         }
     }

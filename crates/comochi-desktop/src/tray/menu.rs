@@ -22,6 +22,9 @@ pub enum Choice {
     DesktopHide,
     DesktopEnd,
     OpenFolder,
+    /// Install the newer version a check found.
+    Update,
+    CheckUpdates,
     StopDaemon,
     Exit,
 }
@@ -44,7 +47,7 @@ impl Choice {
             Choice::DesktopHide => desktop("hide"),
             Choice::DesktopEnd => desktop("close"),
             Choice::StopDaemon => Some((method::SHUTDOWN, json!({}))),
-            Choice::OpenFolder | Choice::Exit => None,
+            Choice::OpenFolder | Choice::Update | Choice::CheckUpdates | Choice::Exit => None,
         }
     }
 }
@@ -92,7 +95,7 @@ fn heading(menu: HMENU, text: &str) {
     }
 }
 
-fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>) {
+fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>, newer: Option<&str>) {
     match status {
         None => heading(menu, "CoMochi is not running"),
         Some(status) => {
@@ -141,6 +144,16 @@ fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>) {
         }
     }
     separator(menu);
+    match newer {
+        Some(version) => builder.item(
+            menu,
+            &format!("Update to CoMochi {version}"),
+            Choice::Update,
+            false,
+            true,
+        ),
+        None => builder.item(menu, "Check for updates", Choice::CheckUpdates, false, true),
+    }
     builder.item(
         menu,
         "Open settings folder",
@@ -159,12 +172,12 @@ fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>) {
 }
 
 /// Shows the menu at the pointer and returns what was chosen.
-pub fn show(owner: HWND, status: Option<&Status>) -> Option<Choice> {
+pub fn show(owner: HWND, status: Option<&Status>, newer: Option<&str>) -> Option<Choice> {
     let menu = unsafe { CreatePopupMenu() }.ok()?;
     let mut builder = Builder {
         choices: Vec::new(),
     };
-    fill(&mut builder, menu, status);
+    fill(&mut builder, menu, status, newer);
     let mut at = POINT::default();
     let picked = unsafe {
         let _ = GetCursorPos(&mut at);
@@ -191,12 +204,12 @@ pub fn show(owner: HWND, status: Option<&Status>) -> Option<Choice> {
 mod tests {
     use super::*;
 
-    fn offered(status: Option<&Status>) -> Vec<Choice> {
+    fn offered(status: Option<&Status>, newer: Option<&str>) -> Vec<Choice> {
         let menu = unsafe { CreatePopupMenu() }.expect("a menu");
         let mut builder = Builder {
             choices: Vec::new(),
         };
-        fill(&mut builder, menu, status);
+        fill(&mut builder, menu, status, newer);
         unsafe {
             let _ = DestroyMenu(menu);
         }
@@ -205,9 +218,12 @@ mod tests {
 
     #[test]
     fn the_menu_offers_what_fits_the_state() {
-        let idle = offered(None);
+        let idle = offered(None, None);
         assert!(!idle.iter().any(|c| matches!(c, Choice::Mode(_))));
         assert!(idle.contains(&Choice::Exit));
+        assert!(idle.contains(&Choice::CheckUpdates) && !idle.contains(&Choice::Update));
+        let behind = offered(None, Some("9.9.9"));
+        assert!(behind.contains(&Choice::Update) && !behind.contains(&Choice::CheckUpdates));
         let status = Status {
             version: "0".into(),
             mode: Mode::Takeover,
@@ -216,7 +232,7 @@ mod tests {
             awake: false,
             separate_open: false,
         };
-        let running = offered(Some(&status));
+        let running = offered(Some(&status), None);
         assert!(running.contains(&Choice::Continue));
         assert!(running.contains(&Choice::Mode(Mode::Background)));
         assert!(running.contains(&Choice::StopDaemon));

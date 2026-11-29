@@ -6,6 +6,8 @@
 mod commands;
 mod connect;
 mod link;
+#[cfg(windows)]
+mod update;
 
 use clap::Parser;
 use commands::{Cli, Command, Daemon, Plan};
@@ -61,6 +63,11 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
         Command::Connect { agent } => {
             let me = std::env::current_exe().map_err(|e| (1, e.to_string()))?;
             say(&connect::instructions(*agent, &me));
+            return Ok(ExitCode::SUCCESS);
+        }
+        #[cfg(windows)]
+        Command::Update { check, quiet } => {
+            update::run(*check, *quiet, paths::home())?;
             return Ok(ExitCode::SUCCESS);
         }
         _ => {}

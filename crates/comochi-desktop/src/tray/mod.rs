@@ -5,6 +5,7 @@
 
 mod icon;
 mod menu;
+mod updates;
 
 use comochi_ipc::{connect_or_start, Client};
 use comochi_proto::{method, viewer, Response, Status};
@@ -28,6 +29,8 @@ const SESSION: &str = "tray";
 const CLICKED: u32 = WM_APP + 10;
 const REFRESH: u32 = WM_APP + 11;
 const TIMER: usize = 1;
+/// Whether a daily update check is due, hourly.
+const UPDATE_TIMER: usize = 2;
 const ICON: u32 = 1;
 
 struct State {
@@ -42,7 +45,8 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-/// A failure to report, left by a call's thread for the window.
+/// Something to tell the person (such as a failure), left by a thread for the
+/// window.
 static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 
 fn with<T>(body: impl FnOnce(&mut State) -> T) -> Option<T> {
@@ -84,6 +88,16 @@ fn perform(window: HWND, home: PathBuf, name: &'static str, params: Value) {
             let _ = PostMessageW(Some(HWND(window as *mut _)), REFRESH, WPARAM(0), LPARAM(0));
         }
     });
+}
+
+/// Shows `note` as a notification from the icon, from any thread.
+fn tell(window: HWND, note: String) {
+    if let Ok(mut slot) = PROBLEM.lock() {
+        *slot = Some(note);
+    }
+    unsafe {
+        let _ = PostMessageW(Some(window), REFRESH, WPARAM(0), LPARAM(0));
+    }
 }
 
 fn text_into(target: &mut [u16], text: &str) {
@@ -172,7 +186,8 @@ fn choose(window: HWND) {
     let Some((home, status)) = with(|s| (s.home.clone(), s.status.clone())) else {
         return;
     };
-    let Some(choice) = menu::show(window, status.as_ref()) else {
+    let newer = updates::available(&home);
+    let Some(choice) = menu::show(window, status.as_ref(), newer.as_deref()) else {
         return;
     };
     match choice {
@@ -190,6 +205,11 @@ fn choose(window: HWND) {
                 SW_SHOWNORMAL,
             );
         },
+        Choice::Update => {
+            paint(window, false, Some("Updating CoMochi. It restarts when done."));
+            updates::install(window, tell);
+        }
+        Choice::CheckUpdates => updates::check(window, &home, true, tell),
         Choice::Continue => {
             if let Some(status) = status {
                 let params = json!({ "set": status.mode });
@@ -210,6 +230,11 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             let event = l.0 as u32;
             if event == WM_RBUTTONUP || event == WM_LBUTTONUP {
                 choose(window);
+            }
+        }
+        WM_TIMER if w.0 == UPDATE_TIMER => {
+            if let Some(home) = with(|s| s.home.clone()) {
+                updates::check(window, &home, false, tell);
             }
         }
         REFRESH | WM_TIMER => refresh(window),
@@ -274,6 +299,13 @@ pub fn run(home: PathBuf) -> Result<(), String> {
         with(|s| s.status = status);
         paint(window, true, None);
         SetTimer(Some(window), TIMER, 3000, None);
+        if let Some(home) = with(|s| s.home.clone()) {
+            if let Some(note) = updates::started(&home) {
+                tell(window, note);
+            }
+            updates::check(window, &home, false, tell);
+        }
+        SetTimer(Some(window), UPDATE_TIMER, 60 * 60 * 1000, None);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
