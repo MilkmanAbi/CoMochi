@@ -1,4 +1,10 @@
 <p align="center"><img src="assets/comochi-256.png" width="160" alt="CoMochi, a mochi eating dango"></p>
+<p align="center"><sub>open the dropdown to see the original logo</sub></p>
+
+<details>
+<summary>Original logo</summary>
+<p align="center"><img src="assets/comochi-original.jpeg" width="360" alt="The original CoMochi logo, drawn in pen on yellow paper"></p>
+</details>
 
 # CoMochi
 
