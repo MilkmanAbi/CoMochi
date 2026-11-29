@@ -116,7 +116,8 @@ On the separate desktop:
 - Apps open without approval prompts by default, and File Explorer can be
   used.
 - Browsers and VS Code get a profile of their own, with none of the user's
-  sign-ins or tabs.
+  sign-ins, tabs or extensions. A fresh VS Code shows its welcome and sign-in
+  pages first; choose to continue without signing in.
 - Apps that run once per user (Notepad, Teams, Spotify and others) are
   refused while the user has them open, because they would open on the
   user's screen instead.

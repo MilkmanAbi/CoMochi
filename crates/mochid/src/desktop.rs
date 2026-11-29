@@ -320,7 +320,8 @@ const HANDOVER_APPS: [&str; 11] = [
 /// processes of apps that take over work.
 struct Own {
     windows: HashMap<i64, (String, String)>,
-    processes: Vec<u32>,
+    /// Processes of `HANDOVER_APPS`: id and program.
+    processes: Vec<(u32, String)>,
 }
 
 fn own_desktop() -> Own {
@@ -330,54 +331,47 @@ fn own_desktop() -> Own {
         .map(|w| (w.id, (w.app, w.title)))
         .collect();
     let processes = session::of(std::process::id())
-        .map(|mine| {
-            session::processes_in(mine, &HANDOVER_APPS)
-                .into_iter()
-                .map(|(pid, _)| pid)
-                .collect()
-        })
+        .map(|mine| session::processes_in(mine, &HANDOVER_APPS))
         .unwrap_or_default();
     Own { windows, processes }
 }
 
-/// Apps that opened a window or started a process on the person's desktop
-/// since `before`, or (for the app just launched) changed a window, as a tab
-/// added to a browser does. With `wait`, gives a launch handed over a moment
-/// to show up.
+/// Apps that opened a window or started a process between `before` and
+/// `now`, or (for the app just launched) changed a window, as a tab added to
+/// a browser does. Sorted, without `.exe`.
+fn differences(before: &Own, now: &Own, launched: Option<&str>) -> Vec<String> {
+    let mut apps: Vec<String> = Vec::new();
+    let mut add = |app: &str| {
+        let app = app.trim_end_matches(".exe").to_string();
+        if !apps.contains(&app) {
+            apps.push(app);
+        }
+    };
+    for (id, (app, title)) in &now.windows {
+        let opened = !before.windows.contains_key(id);
+        let changed = launched == Some(app.as_str())
+            && before.windows.get(id).is_some_and(|(_, old)| old != title);
+        if opened || changed {
+            add(app);
+        }
+    }
+    for (pid, app) in &now.processes {
+        if !before.processes.iter().any(|(p, _)| p == pid) {
+            add(app);
+        }
+    }
+    apps.sort();
+    apps
+}
+
+/// What escaped to the person's desktop since `before`. With `wait`, gives a
+/// launch handed over a moment to show up.
 fn escapes(before: &Own, launched: Option<&str>, wait: bool) -> Vec<String> {
     let start = Instant::now();
     loop {
-        let now = own_desktop();
-        let mut apps: Vec<String> = Vec::new();
-        let mut add = |app: String| {
-            if !apps.contains(&app) {
-                apps.push(app);
-            }
-        };
-        for (id, (app, title)) in now.windows {
-            let opened = !before.windows.contains_key(&id);
-            let changed = launched == Some(app.as_str())
-                && before
-                    .windows
-                    .get(&id)
-                    .is_some_and(|(_, old)| *old != title);
-            if opened || changed {
-                add(app);
-            }
-        }
-        if let Some(mine) = session::of(std::process::id()) {
-            for (pid, app) in session::processes_in(mine, &HANDOVER_APPS) {
-                if !before.processes.contains(&pid) {
-                    add(app);
-                }
-            }
-        }
+        let apps = differences(before, &own_desktop(), launched);
         if !apps.is_empty() || !wait || start.elapsed() >= HANDOVER_WAIT {
-            apps.sort();
-            return apps
-                .into_iter()
-                .map(|a| a.trim_end_matches(".exe").to_string())
-                .collect();
+            return apps;
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -547,5 +541,71 @@ impl SeparateDesktop for Desktop {
 
     fn tick(&mut self) {
         self.advance();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{differences, Own};
+    use std::collections::HashMap;
+
+    fn own(windows: &[(i64, &str, &str)], processes: &[(u32, &str)]) -> Own {
+        Own {
+            windows: windows
+                .iter()
+                .map(|&(id, app, title)| (id, (app.to_string(), title.to_string())))
+                .collect::<HashMap<_, _>>(),
+            processes: processes
+                .iter()
+                .map(|&(pid, app)| (pid, app.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_new_window_or_a_new_tab_process_counts_as_an_escape() {
+        let before = own(
+            &[
+                (1, "msedge.exe", "Video - YouTube"),
+                (2, "notepad.exe", "notes"),
+            ],
+            &[(10, "msedge.exe"), (11, "msedge.exe")],
+        );
+        // Nothing new: a video changing its title is not an escape.
+        let same = own(
+            &[
+                (1, "msedge.exe", "Next video - YouTube"),
+                (2, "notepad.exe", "notes"),
+            ],
+            &[(10, "msedge.exe"), (11, "msedge.exe")],
+        );
+        assert!(differences(&before, &same, None).is_empty());
+        // A link opened as a tab: no new window, a new browser process.
+        let tab = own(
+            &[
+                (1, "msedge.exe", "Sign in - GitHub"),
+                (2, "notepad.exe", "notes"),
+            ],
+            &[(10, "msedge.exe"), (11, "msedge.exe"), (12, "msedge.exe")],
+        );
+        assert_eq!(differences(&before, &tab, None), ["msedge"]);
+        // A new window of any app.
+        let window = own(
+            &[
+                (1, "msedge.exe", "Video - YouTube"),
+                (2, "notepad.exe", "notes"),
+                (3, "code.exe", "x"),
+            ],
+            &[(10, "msedge.exe"), (11, "msedge.exe")],
+        );
+        assert_eq!(differences(&before, &window, None), ["code"]);
+        // Just launched there, and the person's window of it changed here.
+        assert_eq!(differences(&before, &same, Some("msedge.exe")), ["msedge"]);
+        // Processes that ended are not escapes.
+        let fewer = own(
+            &[(1, "msedge.exe", "Video - YouTube")],
+            &[(10, "msedge.exe")],
+        );
+        assert!(differences(&before, &fewer, None).is_empty());
     }
 }

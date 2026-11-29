@@ -631,6 +631,13 @@ impl Engine {
             .behaviour
             .protect_focus
             .then(|| self.platform.guard(window));
+        // Steps whose effect is waited for afterwards: how busy the app is
+        // before them, so the wait counts only what they cause.
+        if matches!(step, Step::Type { .. })
+            || matches!(step, Step::Key { combo, .. } if pastes(combo))
+        {
+            self.platform.note_baseline(front);
+        }
         let done = match step {
             Step::Click { with, .. } if with.any() && !rules.real_input => {
                 return Err(Refusal::new(

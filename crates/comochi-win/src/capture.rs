@@ -245,7 +245,7 @@ fn changed(a: &Sample, b: &Sample) -> bool {
 /// False if it was still changing at `maximum`. Only the area around the
 /// focused element is watched when there is one, so spinners and animations
 /// elsewhere in the window do not keep it waiting.
-pub fn wait_unchanged(window: HWND, timing: Settle) -> bool {
+pub fn wait_unchanged(window: HWND, timing: Settle, before: f64) -> bool {
     let start = Instant::now();
     let (pid, _) = win::pid_and_thread(window);
     let area = crate::act::text::focused_area(pid);
@@ -266,8 +266,9 @@ pub fn wait_unchanged(window: HWND, timing: Settle) -> bool {
             _ => true,
         };
         let used = crate::process::cpu_time(&family);
-        let busy =
-            used.saturating_sub(cpu).as_secs_f64() > BUSY_SHARE * tick.elapsed().as_secs_f64();
+        // Work beyond what the app was doing anyway before the input.
+        let busy = used.saturating_sub(cpu).as_secs_f64()
+            > (before + BUSY_SHARE) * tick.elapsed().as_secs_f64();
         cpu = used;
         tick = Instant::now();
         if moved || busy {
@@ -284,8 +285,23 @@ pub fn wait_unchanged(window: HWND, timing: Settle) -> bool {
     }
 }
 
-/// Above this share of one processor core, an app is still working.
+/// Above this share of one processor core, beyond what it used before the
+/// input, an app is still working.
 const BUSY_SHARE: f64 = 0.5;
+/// How long the app is watched before input, to know its usual load.
+const BASELINE: Duration = Duration::from_millis(80);
+
+/// The share of one processor core the window's app (all its processes) uses
+/// now, measured over a moment: its load before input is sent.
+pub fn busy_share(window: HWND) -> f64 {
+    let (pid, _) = win::pid_and_thread(window);
+    let family = crate::process::family_of(pid);
+    let start = Instant::now();
+    let before = crate::process::cpu_time(&family);
+    std::thread::sleep(BASELINE);
+    let after = crate::process::cpu_time(&family);
+    after.saturating_sub(before).as_secs_f64() / start.elapsed().as_secs_f64()
+}
 
 #[cfg(test)]
 mod tests {
@@ -335,6 +351,7 @@ mod tests {
                 gap: Duration::from_millis(350),
                 maximum: Duration::from_secs(10),
             },
+            0.0,
         );
         let waited = began.elapsed();
         let done = std::fs::read_to_string(&log)
@@ -349,6 +366,53 @@ mod tests {
             "returned after {waited:?}, before the window finished"
         );
         assert!(waited >= Duration::from_millis(1200), "{waited:?}");
+    }
+
+    /// An app that is always busy (a playing video) is not "still working"
+    /// once its load from before the input is taken into account.
+    #[test]
+    #[ignore = "opens a test window on this desktop"]
+    fn an_app_that_is_always_busy_settles_against_its_own_load() {
+        let folder = std::env::temp_dir().join(format!("comochi busy {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let log = folder.join("busy.log");
+        let program = std::env::current_exe()
+            .unwrap()
+            .ancestors()
+            .map(|folder| folder.join("comochi-testapp.exe"))
+            .find(|path| path.exists())
+            .expect("build comochi-testapp first");
+        let mut child = std::process::Command::new(program)
+            .args([log.to_string_lossy().as_ref(), "busy app test", "busy"])
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while std::fs::read_to_string(&log).map_or(true, |t| !t.contains("ready")) {
+            assert!(start.elapsed() < Duration::from_secs(15), "never started");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let window = crate::win::list()
+            .into_iter()
+            .find(|w| w.title == "busy app test")
+            .expect("its window");
+        let handle = crate::win::handle(window.id);
+        let timing = Settle {
+            minimum: Duration::from_millis(120),
+            gap: Duration::from_millis(350),
+            maximum: Duration::from_secs(2),
+        };
+        let load = super::busy_share(handle);
+        let without = wait_unchanged(handle, timing, 0.0);
+        let began = Instant::now();
+        let with = wait_unchanged(handle, timing, load);
+        let waited = began.elapsed();
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(folder);
+        assert!(load > 0.6, "the test app was not busy: {load}");
+        assert!(!without, "an always-busy app looked settled");
+        assert!(with, "still busy against its own load ({load})");
+        assert!(waited < Duration::from_millis(1500), "{waited:?}");
     }
 
     #[test]

@@ -141,8 +141,10 @@ together:
 
 - The area around the focused control stopped changing. A blinking caret, and
   animations elsewhere in the window, do not count.
-- The app's processes (all with its program name) stopped using the processor.
-  This counts because some apps do not redraw until they are done.
+- The app's processes (all with its program name) stopped using more of the
+  processor than they did just before the input. This counts because some apps
+  do not redraw until they are done; what an app does anyway, such as playing a
+  video, is left out.
 
 The wait is up to 1 second plus 40 ms a character (90 s at most), within the
 batch's time. If the app is still busy at the end, the step reports

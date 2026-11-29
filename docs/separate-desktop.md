@@ -39,7 +39,9 @@ closes everything in it. Stopping the daemon ends it too.
 - Apps that run once per user would open on your desktop instead. Browsers
   (Edge, Chrome, Brave, Vivaldi, Firefox) and VS Code therefore start there with a
   profile of their own, kept in `separate\profiles` in CoMochi's folder, so the
-  agent's browser has none of your sign-ins, history or tabs. Apps that cannot be
+  agent's browser has none of your sign-ins, history or tabs, and its VS Code
+  none of your settings, sign-ins or extensions. VS Code's start page may
+  still list folders you opened recently. Apps that cannot be
   kept apart this way (Notepad, Teams, Spotify and others) are refused there while
   you have them open.
 - Links, files and launches can still be handed to an app on your desktop. After

@@ -13,6 +13,9 @@ use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomationElement};
 
 pub struct WindowsPlatform {
     walker: Rc<Walker>,
+    /// How busy a window's app was just before input: window and share of one
+    /// processor core.
+    baseline: Option<(WindowId, f64)>,
 }
 
 impl WindowsPlatform {
@@ -20,6 +23,7 @@ impl WindowsPlatform {
     pub fn new() -> crate::Result<Self> {
         Ok(WindowsPlatform {
             walker: Rc::new(Walker::new()?),
+            baseline: None,
         })
     }
 }
@@ -198,7 +202,15 @@ impl Platform for WindowsPlatform {
         capture::window(win::handle(id))
     }
     fn wait_unchanged(&mut self, id: WindowId, timing: Settle) -> bool {
-        capture::wait_unchanged(win::handle(id), timing)
+        let before = self
+            .baseline
+            .take()
+            .filter(|(window, _)| *window == id)
+            .map_or(0.0, |(_, share)| share);
+        capture::wait_unchanged(win::handle(id), timing, before)
+    }
+    fn note_baseline(&mut self, id: WindowId) {
+        self.baseline = Some((id, capture::busy_share(win::handle(id))));
     }
     fn window_at(&mut self, (x, y): Point) -> Option<WindowId> {
         let window = win::top_level_at(x, y);

@@ -276,6 +276,10 @@ pub trait Platform {
     fn wait_unchanged(&mut self, _id: WindowId, _timing: Settle) -> bool {
         true
     }
+    /// Notes how busy the window's app is before input is sent, so that
+    /// [`Platform::wait_unchanged`] counts only the work the input causes, not
+    /// what the app does anyway (a playing video).
+    fn note_baseline(&mut self, _id: WindowId) {}
     /// The top-level window at a screen point.
     fn window_at(&mut self, _at: Point) -> Option<WindowId> {
         None

@@ -405,7 +405,18 @@ mod app {
         let title = wide(&args.next().unwrap_or_else(|| "comochi-testapp".into()));
         // `slowpaint`: keeps redrawing for about two seconds, as a slow app
         // still working through input would.
-        let slow = args.next().as_deref() == Some("slowpaint");
+        let mode = args.next();
+        let slow = mode.as_deref() == Some("slowpaint");
+        // `busy`: keeps a processor core busy all the time, as a playing video
+        // does, while the window itself stays still.
+        if mode.as_deref() == Some("busy") {
+            std::thread::spawn(|| {
+                let mut x = 0u64;
+                loop {
+                    x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
+                }
+            });
+        }
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);

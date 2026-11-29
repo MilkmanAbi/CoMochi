@@ -249,7 +249,11 @@ pub fn profile_args(app: &str, dir: &Path) -> Vec<String> {
             "--no-default-browser-check".into(),
         ],
         Family::Firefox => vec!["-no-remote".into(), "-profile".into(), dir],
-        Family::Code => vec![format!("--user-data-dir={dir}")],
+        // Extensions too: the person's would bring their sign-ins along.
+        Family::Code => vec![
+            format!("--user-data-dir={dir}"),
+            format!("--extensions-dir={dir}\\extensions"),
+        ],
         _ => Vec::new(),
     }
 }
