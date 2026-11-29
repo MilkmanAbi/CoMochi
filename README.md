@@ -1,5 +1,5 @@
 <p align="center"><img src="assets/comochi-256.png" width="160" alt="CoMochi, a mochi eating dango"></p>
-<p align="center"><sub>open the dropdown to see the original logo</sub></p>
+<p align="center"><sub>open the dropdown to see the original logo (yeah, hand drawn OwO)</sub></p>
 
 <details>
 <summary>Original logo</summary>
