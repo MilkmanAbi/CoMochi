@@ -21,6 +21,10 @@ use serde_json::{json, Value};
 /// Controls and texts in one reply.
 const MOST_CONTROLS: usize = 40;
 const MOST_TEXTS: usize = 15;
+/// Letters kept of a label. The end of a choice on a form can turn its meaning round.
+const LONGEST_LABEL: usize = 160;
+/// Letters kept of a paragraph.
+const LONGEST_TEXT: usize = 400;
 /// Parts of one sentence.
 const MOST_PARTS: usize = 10;
 
@@ -34,12 +38,12 @@ fn control(line: &Line) -> String {
     let node = &line.node;
     let mut text = format!("[{}] {}", line.r, node.role.label());
     if !node.name.is_empty() {
-        text.push_str(&format!(" \"{}\"", clean(&node.name, 60)));
+        text.push_str(&format!(" \"{}\"", clean(&node.name, LONGEST_LABEL)));
     }
     if node.flags.has(Flags::PASSWORD) {
         text.push_str(" (password)");
     } else if let Some(value) = node.value.as_deref().filter(|v| !v.is_empty()) {
-        text.push_str(&format!(" = \"{}\"", clean(value, 80)));
+        text.push_str(&format!(" = \"{}\"", clean(value, LONGEST_LABEL)));
     }
     for (flag, word) in [
         (Flags::FOCUSED, "focused"),
@@ -199,7 +203,7 @@ impl Engine {
             {
                 texts += 1;
                 if texts <= MOST_TEXTS {
-                    out.push_str(&format!("\n- {}", clean(&line.node.name, 120)));
+                    out.push_str(&format!("\n- {}", clean(&line.node.name, LONGEST_TEXT)));
                 }
             }
         }

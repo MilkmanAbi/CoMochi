@@ -16,10 +16,11 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WIDTH: i32 = 1280;
@@ -144,6 +145,31 @@ fn quit(window: HWND) {
     }
 }
 
+/// The person pressed the button over this window since the last look. The
+/// control covers the window and does not always pass its clicks on.
+fn clicked_in(window: HWND) -> bool {
+    unsafe {
+        let pressed = GetAsyncKeyState(i32::from(VK_LBUTTON.0)) != 0;
+        let mut at = POINT::default();
+        pressed
+            && GetForegroundWindow() != window
+            && GetCursorPos(&mut at).is_ok()
+            && GetAncestor(WindowFromPoint(at), GA_ROOT) == window
+    }
+}
+
+/// The person clicked in, so the keyboard belongs to the separate desktop.
+fn take_focus(window: HWND) {
+    with(|s| s.clicked = true);
+    set_no_activate(window, false);
+    unsafe {
+        let _ = SetForegroundWindow(window);
+    }
+    if let Some(rdp) = control() {
+        rdp.focus();
+    }
+}
+
 /// Every quarter second: follow the connection and give back stray focus.
 fn tick(window: HWND) {
     let Some(rdp) = control() else { return };
@@ -169,6 +195,9 @@ fn tick(window: HWND) {
         );
         quit(window);
         return;
+    }
+    if clicked_in(window) {
+        take_focus(window);
     }
     let front = unsafe { GetForegroundWindow() };
     let restore = with(|s| {
@@ -225,11 +254,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
         }
         WM_MOUSEACTIVATE => {
-            with(|s| s.clicked = true);
-            set_no_activate(window, false);
-            unsafe {
-                let _ = SetForegroundWindow(window);
-            }
+            take_focus(window);
             return LRESULT(MA_ACTIVATE as isize);
         }
         WM_ACTIVATE if (w.0 & 0xFFFF) == WA_INACTIVE as usize => {

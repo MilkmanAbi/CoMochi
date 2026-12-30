@@ -1032,7 +1032,9 @@ impl Tools {
             return Err("CoMochi is not installed properly: mochictl is missing.".into());
         }
         let assistant = self.settings.assistant;
-        let job = self.talk.job(assistant, question, &title, &home, &ctl)?;
+        let job = self
+            .talk
+            .job(assistant, question, &title, &home, &ctl, chat.is_some())?;
         let stop = Arc::new(AtomicBool::new(false));
         let (events, theirs) = (self.events.clone(), Arc::clone(&stop));
         std::thread::spawn(move || {

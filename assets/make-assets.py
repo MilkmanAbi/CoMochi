@@ -62,6 +62,8 @@ def flat(image: Image.Image, size: tuple[int, int], background: tuple[int, int, 
 
 def main() -> None:
     art = Image.open(ART).convert("RGBA")
+    # Pixels too faint to see would leave a haze in the icons' corners.
+    art.putalpha(art.getchannel("A").point(lambda a: a if a > 40 else 0))
     big = square(art, 0.02).resize((1024, 1024), Image.LANCZOS)
     big.save(HERE / "comochi-square.png")
     for size in (256, 64):
@@ -70,6 +72,8 @@ def main() -> None:
     tight = square(art, 0.0)
     for size in (16, 20, 24, 32, 40, 48, 64):
         image = bold(tight, size) if size <= 40 else tight.resize((size, size), Image.LANCZOS)
+        # Resizing leaves a haze of nearly clear pixels round the edge.
+        image.putalpha(image.getchannel("A").point(lambda a: a if a > 12 else 0))
         image.save(HERE / f"tray-{size}.png")
     big.save(
         HERE / "comochi.ico",

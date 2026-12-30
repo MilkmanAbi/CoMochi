@@ -25,7 +25,8 @@ fn installer_failure(code: i32) -> String {
 fn same_folder(a: &Path, b: &Path) -> bool {
     let a = a.canonicalize().unwrap_or_else(|_| a.to_path_buf());
     let b = b.canonicalize().unwrap_or_else(|_| b.to_path_buf());
-    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    a.to_string_lossy()
+        .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 pub fn run(check: bool, quiet: bool, home: Option<PathBuf>) -> Result<(), Failure> {
@@ -53,9 +54,7 @@ pub fn run(check: bool, quiet: bool, home: Option<PathBuf>) -> Result<(), Failur
         return Ok(());
     }
 
-    let folder = home
-        .unwrap_or_else(std::env::temp_dir)
-        .join("updates");
+    let folder = home.unwrap_or_else(std::env::temp_dir).join("updates");
     say(&format!(
         "downloading {} ({:.1} MB)",
         installer.name,

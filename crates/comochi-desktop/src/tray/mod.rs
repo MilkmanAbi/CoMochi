@@ -201,6 +201,7 @@ fn choose(window: HWND) {
         Choice::App(tab) => app::open(home, tab),
         Choice::Buddy(true) => buddy::show(home),
         Choice::Buddy(false) => buddy::hide(),
+        Choice::BuddySize(width) => buddy::resize(width),
         Choice::Exit => unsafe {
             let _ = DestroyWindow(window);
         },

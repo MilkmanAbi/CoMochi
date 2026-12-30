@@ -20,7 +20,7 @@ use draw::{Artist, Bubble, BASE, BODY, BOTTOM, LEFT, RIGHT, TAIL, TOP};
 use pose::Mood;
 use std::path::Path;
 
-pub use window::{assistants, hide, is_shown, show, SIZES};
+pub use window::{assistants, hide, is_shown, resize, show, width, SIZES};
 
 /// Whether the person has it on.
 pub fn wanted(home: &Path) -> bool {

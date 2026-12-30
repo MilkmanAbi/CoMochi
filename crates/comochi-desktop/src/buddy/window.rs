@@ -4,14 +4,14 @@
 use super::pose::{self, Mood, Pose};
 use super::{arrange, settings::Settings, Bubble, Layout, Scene};
 use crate::tray::menu::{self, Choice};
-use comochi_core::access::{self, Assistant};
+use comochi_core::access::Assistant;
 use comochi_ipc::{connect_or_start, Client};
 use comochi_proto::{method, Pulse};
 use comochi_win::buddy::{CLASS, MAKE_WAY};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::SeqCst};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::{w, BOOL};
@@ -35,6 +35,8 @@ const DRAW: usize = 1;
 /// The daemon said something new.
 const NEWS: u32 = WM_APP + 1;
 const HIDE: u32 = WM_APP + 2;
+/// A new size: the width is in wParam.
+const RESIZE: u32 = WM_APP + 3;
 
 /// The body's width in ordinary (96 per inch) pixels, by size.
 pub const SIZES: [(&str, u32); 4] = [
@@ -57,6 +59,8 @@ const LONGEST_WORDS: usize = 420;
 
 /// The one on screen, if any.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// Its width now, for the tray icon's menu.
+static WIDTH: AtomicU32 = AtomicU32::new(0);
 /// Left by the thread that listens to the daemon: what is going on, and
 /// problems to show.
 static HEARD: Mutex<(Option<Pulse>, Option<String>)> = Mutex::new((None, None));
@@ -425,11 +429,20 @@ fn let_clicks_through(window: HWND, through: bool) {
 }
 
 fn post(message: u32) {
+    post_with(message, 0);
+}
+
+fn post_with(message: u32, value: usize) {
     let window = WINDOW.load(SeqCst);
     // Below 0 it is still being made, and that would be a broadcast.
     if window > 0 {
         unsafe {
-            let _ = PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(window as *mut _)),
+                message,
+                WPARAM(value),
+                LPARAM(0),
+            );
         }
     }
 }
@@ -512,32 +525,19 @@ fn clicked(window: HWND) {
     // The tools work on the window the person was in, and a menu needs the
     // front for a moment.
     let before = unsafe { GetForegroundWindow() };
-    let Some((home, settings, stopped, on_top)) = with(|b| {
+    let Some((home, stopped, on_top)) = with(|b| {
         b.words = None;
         b.happy_until = Some(Instant::now() + HAPPY_FOR);
-        (
-            b.home.clone(),
-            b.settings.clone(),
-            b.pulse.stopped,
-            b.settings.on_top,
-        )
+        (b.home.clone(), b.pulse.stopped, b.settings.on_top)
     }) else {
         return;
     };
-    let tools = access::Settings::load(&home.join(access::FILE)).unwrap_or_default();
-    let choice = menu::show_buddy(window, stopped, on_top, settings.width, &tools);
+    let choice = menu::show_buddy(window, stopped, on_top);
     if !before.is_invalid() && before != window {
         let _ = unsafe { SetForegroundWindow(before) };
     }
     let Some(choice) = choice else { return };
     match choice {
-        Choice::BuddySize(width) => {
-            with(|b| {
-                b.settings.width = width;
-                b.settle();
-                b.settings.save(&b.home);
-            });
-        }
         Choice::BuddyOnTop(on) => {
             with(|b| {
                 b.settings.on_top = on;
@@ -655,6 +655,14 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
                 b.draw(window);
             });
         }
+        RESIZE => {
+            with(|b| {
+                b.settings.width = w.0 as u32;
+                WIDTH.store(b.settings.width, SeqCst);
+                b.settle();
+                b.settings.save(&b.home);
+            });
+        }
         HIDE => {
             with(|b| {
                 b.settings.on = false;
@@ -675,6 +683,16 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
 
 pub fn is_shown() -> bool {
     WINDOW.load(SeqCst) != 0
+}
+
+/// Its width, as the menu names sizes.
+pub fn width() -> u32 {
+    WIDTH.load(SeqCst)
+}
+
+/// Changes its size, if it is on the screen.
+pub fn resize(width: u32) {
+    post_with(RESIZE, width as usize);
 }
 
 /// Takes it off the screen, until the person wants it again.
@@ -699,6 +717,7 @@ pub fn show(home: PathBuf) {
 
 fn live(home: PathBuf) -> Result<(), String> {
     let mut settings = Settings::load(&home);
+    WIDTH.store(settings.width, SeqCst);
     if !settings.on {
         settings.on = true;
         settings.save(&home);

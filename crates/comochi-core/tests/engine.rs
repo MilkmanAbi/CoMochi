@@ -2022,6 +2022,23 @@ fn waiting_ends_with_the_text_the_time_or_a_refusal() {
 }
 
 #[test]
+fn the_end_of_a_long_sentence_reaches_the_assistant() {
+    let mut rig = Rig::new("long", allow());
+    rig.world.borrow_mut().foreground = FORM;
+    let end = "without any spaces";
+    rig.world.borrow_mut().status = format!("{} {end}", "The number shall be given".repeat(6));
+    let text = rig.ok("screen", json!({}));
+    assert!(text.contains(end), "{text}");
+    rig.world.borrow_mut().value = format!("{} {end}", "a long answer".repeat(8));
+    rig.world.borrow_mut().activity += 1;
+    let text = rig.ok("screen", json!({}));
+    assert!(
+        text.lines().any(|l| l.contains("edit") && l.contains(end)),
+        "{text}"
+    );
+}
+
+#[test]
 fn plain_words_do_things_and_show_what_is_there_now() {
     let mut rig = Rig::new("plain", allow());
     rig.world.borrow_mut().foreground = FORM;

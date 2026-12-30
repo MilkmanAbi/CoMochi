@@ -16,8 +16,10 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Ole::DISPID_PROPERTYPUT;
 use windows::Win32::System::Variant::{VARIANT, VT_DISPATCH, VT_I2, VT_I4};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, MoveWindow, WINDOW_EX_STYLE, WS_CHILD, WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, GetWindow, MoveWindow, GW_CHILD, WINDOW_EX_STYLE, WS_CHILD,
+    WS_VISIBLE,
 };
 
 /// Remote Desktop client controls, newest first.
@@ -235,6 +237,14 @@ impl Rdp {
 
     pub fn connect(&self) -> Result<(), String> {
         invoke(&self.control, "Connect", DISPATCH_METHOD, None).map(|_| ())
+    }
+
+    /// Gives the control the keyboard.
+    pub fn focus(&self) {
+        unsafe {
+            let inner = GetWindow(self.window, GW_CHILD).unwrap_or(self.window);
+            let _ = SetFocus(Some(inner));
+        }
     }
 
     pub fn disconnect(&self) {

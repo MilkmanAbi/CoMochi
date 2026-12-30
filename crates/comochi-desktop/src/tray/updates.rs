@@ -130,7 +130,10 @@ pub fn install(window: HWND, tell: fn(HWND, String)) {
             Err(e) => Some(e),
         };
         if let Some(problem) = problem {
-            tell(HWND(window as *mut _), format!("Could not update: {problem}"));
+            tell(
+                HWND(window as *mut _),
+                format!("Could not update: {problem}"),
+            );
         }
     });
 }

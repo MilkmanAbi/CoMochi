@@ -318,6 +318,11 @@ pub enum Command {
         /// Two simple tools instead of nine, for small models
         #[arg(long)]
         simple: bool,
+        /// Leave what it drew, and a guide it started, after it ends: for an
+        /// assistant that answers and goes. Its next start, under the same
+        /// --session, can clear them
+        #[arg(long)]
+        keep: bool,
     },
 }
 

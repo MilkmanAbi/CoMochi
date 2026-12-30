@@ -10,6 +10,8 @@ pub struct Link {
     daemon: PathBuf,
     session: String,
     only: Vec<String>,
+    /// Not ephemeral: see `keeping`.
+    keep: bool,
     client: Option<Client>,
 }
 
@@ -20,15 +22,22 @@ impl Link {
             daemon,
             session,
             only,
+            keep: false,
             client: None,
         }
+    }
+
+    /// What the session holds open-ended outlasts it.
+    pub fn keeping(mut self, keep: bool) -> Self {
+        self.keep = keep;
+        self
     }
 
     fn open(&self) -> Result<Client, String> {
         let mut client = connect_or_start(&self.home, &self.daemon, &self.session)
             .map_err(|e| format!("cannot reach the CoMochi daemon: {e}"))?;
         // Ephemeral: what this session holds open-ended is released with it.
-        let mut hello = json!({"ephemeral": true});
+        let mut hello = json!({"ephemeral": !self.keep});
         if !self.only.is_empty() {
             hello["only"] = json!(self.only);
         }

@@ -77,7 +77,7 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
     let home = paths::home().ok_or_else(|| unavailable("no data folder (LOCALAPPDATA)"))?;
     let daemon = sibling("mochid").map_err(unavailable)?;
 
-    if let Command::Mcp { simple } = &cli.command {
+    if let Command::Mcp { simple, keep } = &cli.command {
         let profile = if *simple {
             comochi_mcp::Profile::Simple
         } else {
@@ -86,7 +86,7 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
         let session = cli
             .session
             .unwrap_or_else(|| format!("mcp-{}", std::process::id()));
-        let mut link = link::Link::new(home, daemon, session, cli.only);
+        let mut link = link::Link::new(home, daemon, session, cli.only).keeping(*keep);
         let input = std::io::stdin().lock();
         comochi_mcp::serve(&mut link, profile, input, std::io::stdout())
             .map_err(|e| (1, e.to_string()))?;

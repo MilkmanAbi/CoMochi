@@ -158,6 +158,17 @@ fn tools(b: &mut Builder, menu: HMENU, s: &Settings) {
     ] {
         entry(command, on);
     }
+    b.submenu(menu, "Assistant", |b, menu| {
+        for (text, which) in buddy::assistants() {
+            b.item(
+                menu,
+                text,
+                Choice::Assistant(which),
+                s.assistant == which,
+                true,
+            );
+        }
+    });
 }
 
 fn fill(
@@ -231,6 +242,14 @@ fn fill(
         shown,
         true,
     );
+    if shown {
+        let width = buddy::width();
+        builder.submenu(menu, "Mochi size", |b, menu| {
+            for (text, size) in buddy::SIZES {
+                b.item(menu, text, Choice::BuddySize(size), size == width, true);
+            }
+        });
+    }
     separator(menu);
     match newer {
         Some(version) => builder.item(
@@ -271,16 +290,9 @@ pub fn show(
     })
 }
 
-/// What the mochi on the desktop offers: the tools that need no typing, and how
-/// it looks.
-fn fill_buddy(
-    b: &mut Builder,
-    menu: HMENU,
-    stopped: bool,
-    on_top: bool,
-    width: u32,
-    settings: &Settings,
-) {
+/// What the mochi on the desktop offers: as little as possible, for people who
+/// find long menus hard. The rest is in the app and the tray icon's menu.
+fn fill_buddy(b: &mut Builder, menu: HMENU, stopped: bool, on_top: bool) {
     if stopped {
         b.item(
             menu,
@@ -292,52 +304,15 @@ fn fill_buddy(
         separator(menu);
     }
     b.item(menu, "Chat", Choice::App(Tab::Chat), false, true);
-    let bindings = settings.bindings();
-    let mut tool = |text: &str, command: Command, enabled: bool| {
-        let key = bindings.iter().find(|(_, c)| *c == command);
-        let key = key.map_or(String::new(), |(k, _)| format!("\t{}", k.to_uppercase()));
-        let text = format!("{text}{key}");
-        b.item(menu, &text, Choice::Tool(command), false, enabled);
-    };
-    let chosen = settings.assistant != Assistant::None;
-    tool("Talk to the assistant", Command::Assistant, chosen);
-    tool("Say what to do", Command::Talk, true);
-    tool("Type what to do", Command::Ask, true);
-    tool("Write by speaking", Command::Dictate, true);
-    tool("Read the window aloud", Command::Read, true);
-    tool("Read what is selected", Command::Selection, true);
-    tool("Be quiet", Command::Hush, true);
-    separator(menu);
-    b.submenu(menu, "Assistant", |b, menu| {
-        for (text, which) in buddy::assistants() {
-            let now = settings.assistant == which;
-            b.item(menu, text, Choice::Assistant(which), now, true);
-        }
-    });
-    b.submenu(menu, "Size", |b, menu| {
-        for (text, size) in buddy::SIZES {
-            b.item(menu, text, Choice::BuddySize(size), size == width, true);
-        }
-    });
-    b.item(
-        menu,
-        "Always on top",
-        Choice::BuddyOnTop(!on_top),
-        on_top,
-        true,
-    );
-    b.item(menu, "Hide", Choice::Buddy(false), false, true);
+    // Pinned: it stays above other windows.
+    let pin = if on_top { "Unpin" } else { "Pin" };
+    b.item(menu, pin, Choice::BuddyOnTop(!on_top), false, true);
+    b.item(menu, "Close", Choice::Buddy(false), false, true);
 }
 
-pub fn show_buddy(
-    owner: HWND,
-    stopped: bool,
-    on_top: bool,
-    width: u32,
-    settings: &Settings,
-) -> Option<Choice> {
+pub fn show_buddy(owner: HWND, stopped: bool, on_top: bool) -> Option<Choice> {
     pop_up(owner, |builder, menu| {
-        fill_buddy(builder, menu, stopped, on_top, width, settings);
+        fill_buddy(builder, menu, stopped, on_top)
     })
 }
 
@@ -372,7 +347,6 @@ fn pop_up(owner: HWND, fill: impl FnOnce(&mut Builder, HMENU)) -> Option<Choice>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYPOSITION};
 
     fn offered(status: Option<&Status>, newer: Option<&str>) -> Vec<Choice> {
         let menu = unsafe { CreatePopupMenu() }.expect("a menu");
@@ -387,28 +361,31 @@ mod tests {
     }
 
     #[test]
-    fn the_mochi_offers_talking_only_once_someone_answers() {
-        let offered = |stopped, settings: &Settings| {
+    fn the_mochi_offers_three_things_and_continue_after_a_stop() {
+        let offered = |stopped, on_top| {
             let menu = unsafe { CreatePopupMenu() }.expect("a menu");
             let mut builder = Builder {
                 choices: Vec::new(),
             };
-            fill_buddy(&mut builder, menu, stopped, true, 120, settings);
-            // The talk entry is after the chat, and "continue" and a line.
-            let at = if stopped { 3 } else { 1 };
-            let state = unsafe { GetMenuState(menu, at, MF_BYPOSITION) };
+            fill_buddy(&mut builder, menu, stopped, on_top);
             unsafe {
                 let _ = DestroyMenu(menu);
             }
-            (builder.choices, state & MF_GRAYED.0 != 0)
+            builder.choices
         };
-        let mut settings = Settings::default();
-        let (choices, greyed) = offered(false, &settings);
-        assert!(greyed && !choices.contains(&Choice::Continue));
-        assert!(choices.contains(&Choice::BuddyOnTop(false)));
-        settings.assistant = Assistant::Local;
-        let (choices, greyed) = offered(true, &settings);
-        assert!(!greyed && choices.contains(&Choice::Continue));
+        let calm = offered(false, true);
+        assert_eq!(
+            calm,
+            [
+                Choice::App(Tab::Chat),
+                Choice::BuddyOnTop(false),
+                Choice::Buddy(false)
+            ]
+        );
+        assert!(offered(false, false).contains(&Choice::BuddyOnTop(true)));
+        let stopped = offered(true, true);
+        assert_eq!(stopped.first(), Some(&Choice::Continue));
+        assert_eq!(stopped.len(), 4);
     }
 
     #[test]
