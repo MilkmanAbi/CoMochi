@@ -545,6 +545,7 @@ fn clicked(window: HWND) {
                 b.settings.save(&b.home);
             });
         }
+        Choice::App(tab) => crate::app::open(home, tab),
         Choice::Buddy(_) => post(HIDE),
         // Asks once more, as for anyone who wants to undo a stop.
         Choice::Continue => {

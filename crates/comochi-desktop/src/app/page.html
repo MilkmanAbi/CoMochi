@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-%NONCE%'">
+<title>CoMochi</title>
+<style>
+:root { color-scheme: light dark; --back: #f3f3f3; --card: #fff; --line: #e2e2e2; --text: #1b1b1b; --soft: #5c5c5c; --accent: #005fb8; --on: #fff; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --back: #202020; --card: #2b2b2b; --line: #3a3a3a; --text: #f5f5f5; --soft: #b8b8b8; --accent: #4cc2ff; --on: #003350; --bad: #ff9a92; } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif; background: var(--back); color: var(--text); }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 20px 6px; }
+header img { width: 44px; height: 44px; }
+#status { flex: 1; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+[role=tablist] { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+[role=tab] { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 8px 6px; }
+[role=tab][aria-selected=true] { border-color: var(--accent); font-weight: 600; }
+[role=tabpanel] { flex: 1; overflow-y: auto; padding: 4px 20px 20px; }
+[hidden] { display: none !important; }
+h2 { font-size: 14px; font-weight: 600; margin: 16px 0 6px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.row { display: flex; align-items: center; gap: 12px; padding: 9px 14px; min-height: 44px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+small { display: block; color: var(--soft); font-size: 12px; }
+input[type=checkbox], input[type=radio] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px; min-height: 32px; }
+button:hover:enabled { border-color: var(--soft); }
+button.main { background: var(--accent); color: var(--on); border-color: var(--accent); }
+button:disabled { opacity: .5; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+#problem { margin: 8px 20px 0; padding: 8px 12px; border: 1px solid var(--bad); border-radius: 4px; color: var(--bad); display: flex; gap: 8px; align-items: center; }
+#problem span { flex: 1; overflow-wrap: anywhere; }
+.buttons { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
+#chat { display: flex; flex-direction: column; padding-bottom: 14px; }
+#log { flex: 1; overflow-y: auto; padding: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.said { max-width: 85%; padding: 7px 12px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; align-self: flex-start; }
+.said.me { align-self: flex-end; background: var(--accent); border-color: var(--accent); color: var(--on); }
+.said.bad { color: var(--bad); border-color: var(--bad); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+form { display: flex; gap: 8px; }
+textarea { flex: 1; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--soft); border-radius: 4px; padding: 6px 10px; resize: none; }
+pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+</style>
+</head>
+<body>
+<header>
+  <img alt="" src="data:image/png;base64,%MOCHI%">
+  <div id="status" role="status">Starting…</div>
+  <button id="fix" hidden></button>
+</header>
+<div id="problem" role="alert" hidden><span></span><button>Close</button></div>
+<div role="tablist" aria-label="CoMochi">
+  <button role="tab" id="tab-controls" aria-controls="controls" aria-selected="true">Controls</button>
+  <button role="tab" id="tab-connect" aria-controls="connect" aria-selected="false" tabindex="-1">Connect</button>
+  <button role="tab" id="tab-chat" aria-controls="chat" aria-selected="false" tabindex="-1">Chat</button>
+</div>
+
+<div role="tabpanel" id="controls" aria-labelledby="tab-controls">
+  <h2>Agents</h2>
+  <div class="card">
+    <label class="row"><span>Agents can use this PC<small>Off stops every connected AI at once.</small></span><input type="checkbox" data-config="agents"></label>
+    <label class="row"><span>Ask me before an agent uses a new app</span><input type="checkbox" data-config="approval"></label>
+    <label class="row"><span>Allow terminals</span><input type="checkbox" data-config="shells"></label>
+    <label class="row"><span>Allow File Explorer and Start</span><input type="checkbox" data-config="launchers"></label>
+  </div>
+  <h2 id="how">How agents work</h2>
+  <div class="card" role="radiogroup" aria-labelledby="how">
+    <label class="row"><span>With my mouse and keyboard<small>Works everywhere. Esc stops it.</small></span><input type="radio" name="mode" value="takeover"></label>
+    <label class="row"><span>With my mouse, only when I am not using it</span><input type="radio" name="mode" value="handsoff"></label>
+    <label class="row"><span>In the background<small>Never takes the mouse. Some apps do not allow it.</small></span><input type="radio" name="mode" value="background"></label>
+    <label class="row"><span>On its own desktop<small>The first time, Windows asks for permission and may ask you to sign in.</small></span><input type="radio" name="mode" value="separate"></label>
+  </div>
+  <h2>For you</h2>
+  <div class="card">
+    <label class="row"><span>Mochi on the desktop</span><input type="checkbox" id="buddy"></label>
+    <label class="row"><span>Access tools<small id="leader"></small></span><input type="checkbox" id="tools"></label>
+    <label class="row"><span>Sound with messages from agents</span><input type="checkbox" data-config="notify.sound"></label>
+    <label class="row"><span>Keep a log of what agents do</span><input type="checkbox" data-config="audit"></label>
+  </div>
+  <h2>Startup</h2>
+  <div class="card">
+    <label class="row"><span>Start CoMochi when I sign in<small>As an icon by the clock. The mochi comes too if it is on.</small></span><input type="checkbox" id="startup"></label>
+    <label class="row"><span>Look for updates once a day</span><input type="checkbox" data-config="updates"></label>
+  </div>
+  <div class="buttons"><button id="open">Open settings folder</button><small id="version"></small></div>
+</div>
+
+<div role="tabpanel" id="connect" aria-labelledby="tab-connect" hidden>
+  <h2>AI apps on this PC</h2>
+  <div class="card" id="apps"></div>
+  <p><small>Restart the AI app, or open a new chat in it, after a change.</small></p>
+  <h2>Any other app that supports MCP</h2>
+  <div class="card"><pre id="config" tabindex="0" aria-label="MCP settings"></pre></div>
+  <div class="buttons"><button id="copy">Copy</button><span id="copied" role="status"></span></div>
+</div>
+
+<div role="tabpanel" id="chat" aria-labelledby="tab-chat" hidden>
+  <div id="choose">
+    <h2 id="who">Who should answer?</h2>
+    <div class="card" role="radiogroup" aria-labelledby="who">
+      <label class="row"><span>Claude Code<small>Uses your account. Your questions, and what it reads in your windows to answer them, go to Anthropic.</small></span><input type="radio" name="assistant" value="claude"></label>
+      <label class="row"><span>A model on this PC<small>Needs Ollama, LM Studio or similar running. Nothing leaves this PC.</small></span><input type="radio" name="assistant" value="local"></label>
+      <label class="row"><span>Nobody</span><input type="radio" name="assistant" value="none"></label>
+    </div>
+  </div>
+  <div id="log" role="log" aria-label="Conversation" tabindex="0"></div>
+  <p id="hint" hidden><small>Agents are off, so it can answer but not see or use your windows.</small></p>
+  <form id="ask">
+    <textarea id="question" rows="1" aria-label="Message" placeholder="Ask, or say what to do"></textarea>
+    <button class="main" id="send">Send</button>
+    <button type="button" id="stop" hidden>Stop</button>
+  </form>
+  <div class="buttons"><button id="change">Change who answers</button></div>
+</div>
+
+<script nonce="%NONCE%">
+"use strict";
+const $ = id => document.getElementById(id);
+const all = q => [...document.querySelectorAll(q)];
+const waiting = new Map();
+let state = null, next = 0, choosing = false, busy = false;
+
+function send(request) {
+  const id = ++next;
+  window.chrome.webview.postMessage({ id, ...request });
+  return new Promise(done => waiting.set(id, done));
+}
+function complain(text) {
+  $("problem").hidden = !text;
+  $("problem").firstElementChild.textContent = text || "";
+}
+/** Asks, tells any problem, and shows how things really are after it. */
+async function change(request) {
+  const answer = await send(request);
+  complain(answer.ok ? "" : answer.text);
+  show(state);
+  return answer.ok;
+}
+function make(tag, text, className) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+}
+
+function show(s) {
+  if (!s) return;
+  state = s;
+  const agents = s.config.agents;
+  const [text, fix] =
+    s.problem ? ["Your settings file has a mistake", "Open"] :
+    s.daemon === "none" ? ["CoMochi is not running", "Start"] :
+    s.daemon === "old" ? ["An older CoMochi is running", "Restart"] :
+    s.stopped ? ["You stopped the agent", "Let it continue"] :
+    !agents ? ["Agents are off", ""] :
+    s.asking ? ["There is a question for you", ""] :
+    s.working ? ["An agent is working", ""] : ["Ready", ""];
+  if ($("status").textContent !== text) $("status").textContent = text;
+  $("fix").hidden = !fix;
+  $("fix").textContent = fix;
+  if (s.problem) complain(s.problem);
+
+  for (const box of all("[data-config]")) {
+    const value = box.dataset.config.split(".").reduce((v, k) => v[k], s.config);
+    box.checked = value === true || value === "ask";
+    box.disabled = !!s.problem;
+  }
+  for (const r of all("[name=mode]")) {
+    r.checked = r.value === s.mode;
+    r.disabled = !!s.problem || s.config.lock_mode || s.daemon !== "running";
+  }
+  $("buddy").checked = s.buddy;
+  $("tools").checked = s.tools;
+  $("tools").disabled = s.daemon !== "running";
+  $("leader").textContent = "Hear, see and use windows your way. Press " + s.leader.split("+").map(k => k[0].toUpperCase() + k.slice(1)).join("+") + ", then a key.";
+  $("startup").checked = !!s.startup;
+  $("startup").disabled = s.startup === null;
+  $("version").textContent = "CoMochi " + s.version;
+  $("config").textContent = s.copy;
+  showApps(s.apps);
+
+  const chosen = s.assistant !== "none";
+  for (const r of all("[name=assistant]")) r.checked = r.value === s.assistant;
+  $("choose").hidden = chosen && !choosing;
+  $("ask").hidden = !chosen || choosing;
+  $("log").hidden = !chosen || choosing;
+  $("hint").hidden = agents || !chosen || choosing;
+  $("change").hidden = !chosen || busy;
+  $("change").textContent = choosing ? "Done" : "Change who answers";
+}
+
+function showApps(apps) {
+  const now = JSON.stringify(apps);
+  if ($("apps").dataset.shown === now) return;
+  $("apps").dataset.shown = now;
+  // The focus stays on the same app's button.
+  const focused = document.activeElement?.dataset?.app;
+  $("apps").replaceChildren(...apps.map(app => {
+    const row = make("div", "", "row"), text = make("span", app.name);
+    const notes = [app.on ? "Connected" : "Not connected"];
+    if (app.elsewhere) notes.push("to another CoMochi: " + app.elsewhere);
+    if (app.skill) notes.push("CoMochi's command line skill is set up");
+    text.append(make("small", notes.join(", ")));
+    row.append(text);
+    if (!app.on || app.elsewhere || app.removable) {
+      const on = !app.on || !!app.elsewhere;
+      const b = make("button", app.elsewhere ? "Use this one" : on ? "Connect" : "Disconnect", on ? "main" : "");
+      b.dataset.app = app.id;
+      b.setAttribute("aria-label", b.textContent + ": " + app.name);
+      b.onclick = async () => {
+        b.disabled = true;
+        b.textContent = on ? "Connecting…" : "Disconnecting…";
+        delete $("apps").dataset.shown;
+        await change({ do: "connect", app: app.id, to: on });
+      };
+      row.append(b);
+    }
+    return row;
+  }));
+  if (!apps.length) $("apps").append(make("div", "None found. Use the settings below.", "row"));
+  if (focused) document.querySelector(`[data-app="${focused}"]`)?.focus();
+}
+
+function tab(name, focus) {
+  for (const t of all("[role=tab]")) {
+    const on = t.id === "tab-" + name;
+    t.setAttribute("aria-selected", on);
+    t.tabIndex = on ? 0 : -1;
+    $(t.getAttribute("aria-controls")).hidden = !on;
+    if (on && focus) t.focus();
+  }
+  if (name === "chat" && !focus) $("question").focus();
+}
+for (const t of all("[role=tab]")) {
+  t.onclick = () => tab(t.id.slice(4), true);
+  t.onkeydown = e => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const tabs = all("[role=tab]");
+    tab(tabs[(tabs.indexOf(t) + step + tabs.length) % tabs.length].id.slice(4), true);
+  };
+}
+
+for (const box of all("[data-config]")) box.onchange = () => {
+  const name = box.dataset.config;
+  change({ do: "config", name, to: name === "approval" ? (box.checked ? "ask" : "allow") : box.checked });
+};
+for (const r of all("[name=mode]")) r.onchange = () => change({ do: "mode", to: r.value });
+$("buddy").onchange = e => change({ do: "buddy", to: e.target.checked });
+$("tools").onchange = e => change({ do: "access", name: "on", to: e.target.checked ? "on" : "off" });
+$("startup").onchange = e => change({ do: "startup", to: e.target.checked });
+$("open").onclick = () => change({ do: "open" });
+$("problem").lastElementChild.onclick = () => complain("");
+$("fix").onclick = () => change(state.problem ? { do: "open" } : state.daemon !== "running" ? { do: "restart" } : { do: "continue", mode: state.mode });
+$("copy").onclick = () => {
+  getSelection().selectAllChildren($("config"));
+  $("copied").textContent = document.execCommand("copy") ? "Copied" : "Press Ctrl+C to copy";
+  setTimeout(() => $("copied").textContent = "", 4000);
+};
+
+for (const r of all("[name=assistant]")) r.onchange = async () => {
+  choosing = true;
+  await change({ do: "access", name: "assistant", to: r.value });
+};
+$("change").onclick = () => {
+  choosing = !choosing;
+  show(state);
+  if (!choosing) $("question").focus();
+};
+function say(text, who) {
+  const e = make("div", "", "said " + who);
+  e.append(make("span", who === "me" ? "You: " : "Mochi: ", "unseen"), text);
+  $("log").append(e);
+  $("log").scrollTop = $("log").scrollHeight;
+  return e;
+}
+$("ask").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("question").value.trim();
+  if (!text || busy) return;
+  $("question").value = "";
+  busy = true;
+  say(text, "me");
+  const thinking = say("Thinking…", "");
+  $("send").hidden = true;
+  $("stop").hidden = false;
+  show(state);
+  const answer = await send({ do: "chat", text });
+  thinking.remove();
+  say(answer.text, answer.ok ? "" : "bad");
+  busy = false;
+  $("send").hidden = false;
+  $("stop").hidden = true;
+  show(state);
+  $("question").focus();
+};
+$("question").onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("ask").requestSubmit(); }
+};
+$("stop").onclick = () => send({ do: "chat-stop" });
+
+window.chrome.webview.addEventListener("message", ({ data }) => {
+  if (data.state) show(data.state);
+  if (data.tab) tab(data.tab);
+  if (data.said) for (const [text, who] of data.said) say(text, who);
+  if (data.answer) { waiting.get(data.answer)?.(data); waiting.delete(data.answer); }
+});
+send({ do: "ready" });
+</script>
+</body>
+</html>

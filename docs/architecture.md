@@ -19,7 +19,7 @@ you ──── tray ──> comochi-desktop ┘                 │
 | `comochi-mcp` | MCP protocol translation | proto |
 | `mochid` | The daemon and the separate desktop's management | core, win, ipc, proto |
 | `mochictl` | Command line and MCP entry point | mcp, ipc, proto |
-| `comochi-desktop` | Tray icon, viewer and the mochi on the desktop | win, ipc, proto |
+| `comochi-desktop` | Tray icon, app window, viewer and the mochi on the desktop | win, ipc, proto |
 | `comochi-testapp` | The window the tests drive | nothing of ours |
 
 The engine reaches the operating system only through the traits in

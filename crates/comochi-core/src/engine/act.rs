@@ -14,7 +14,7 @@ use crate::policy::Tier;
 use crate::render::clean;
 use crate::steps::{At, Condition, Step};
 use crate::Role;
-use comochi_proto::Content;
+use comochi_proto::{paths, Content};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -168,6 +168,10 @@ impl Engine {
     fn interrupted(&mut self, batch: &Batch<'_>) -> Option<String> {
         // Stop on a notification, or the stop shortcut, counts between steps.
         self.collect_replies();
+        let config = crate::config::Config::load(&self.home.join(paths::CONFIG_FILE));
+        if let Some(why) = config.ok().and_then(|c| self.off(&c).err()) {
+            return Some(why);
+        }
         if self.stopped {
             return Some(super::control::STOPPED.into());
         }

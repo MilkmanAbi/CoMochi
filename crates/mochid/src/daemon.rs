@@ -138,6 +138,8 @@ fn access(tools: &Access, request: &Request) -> Response {
             .and_then(|command| tools.run(command, window))
     } else if let Some(file) = text("save") {
         tools.save(file.into(), window)
+    } else if let Some(question) = text("chat") {
+        tools.chat(&question)
     } else if let Some(name) = text("set") {
         tools.set(&name, &text("to").unwrap_or_default())
     } else {

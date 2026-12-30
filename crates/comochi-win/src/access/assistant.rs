@@ -61,7 +61,8 @@ fn new_id() -> String {
     GUID::new().map_or_else(|_| String::new(), |g| format!("{g:?}").to_lowercase())
 }
 
-fn on_path(names: &[&str]) -> Option<PathBuf> {
+/// The first of these programs that is installed for the person.
+pub fn on_path(names: &[&str]) -> Option<PathBuf> {
     let mut folders: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();

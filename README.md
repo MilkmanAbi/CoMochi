@@ -48,6 +48,8 @@ not only click.
 - Can **keep the PC awake** while the agent works, and puts power settings back
   afterwards.
 - A tray icon to see and change what is going on.
+- **[A small app](docs/app.md)** to choose what is on, connect an AI in one click,
+  and chat.
 - **[A mochi on your desktop](docs/mochi.md)**, if you want one: it shows whether an
   agent is working, listening or waiting for you, and a click brings up the voice
   and reading tools.

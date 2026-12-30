@@ -68,6 +68,7 @@ impl Engine {
         }
         let config = Config::load(&self.home.join(paths::CONFIG_FILE))
             .map_err(|e| format!("config: {e}"))?;
+        self.off(&config)?;
         self.follow_settings(&config);
         let call = Call {
             session: request.session.clone(),
@@ -165,6 +166,9 @@ impl Engine {
         let due = now.duration_since(wait.read_at) >= RE_READ;
         if stirred || due || out_of_time {
             // Settings can change while a caller waits.
+            if let Ok(config) = Config::load(&self.home.join(paths::CONFIG_FILE)) {
+                self.off(&config)?;
+            }
             self.allow(&wait.call, &info.app, info.pid, Tier::View)?;
             let print = self.glance(&session, wait.number, &info)?;
             wait.read_at = Instant::now();

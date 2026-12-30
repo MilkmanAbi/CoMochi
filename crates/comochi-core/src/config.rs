@@ -3,6 +3,7 @@
 
 use comochi_proto::Mode;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +19,8 @@ pub enum Approval {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// Agents may use this computer at all. The main switch, on by default.
+    pub agents: bool,
     /// Before an agent first uses an app. Allow by default.
     pub approval: Approval,
     /// File Explorer, Task Manager, Start and search may be driven, although
@@ -86,6 +89,7 @@ impl Default for NotifySettings {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            agents: true,
             approval: Approval::Allow,
             launchers: true,
             shells: true,
@@ -114,11 +118,83 @@ impl Config {
         serde_json::from_str(text.trim_start_matches('\u{feff}'))
             .map_err(|e| format!("{} is not valid: {e}", path.display()))
     }
+
+    /// Changes one setting in the file (`notify.sound` is one inside another)
+    /// and leaves the rest as the person wrote it. One set to its default is
+    /// taken out, so that an older CoMochi, which refuses keys it does not know,
+    /// can still use the file. A file that cannot be understood is left alone.
+    pub fn change(path: &Path, name: &str, to: Value) -> Result<(), String> {
+        Config::load(path)?;
+        let mut all: Value = match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}'))
+                .map_err(|e| e.to_string())?,
+            Err(_) => json!({}),
+        };
+        let usual = serde_json::to_value(Config::default()).map_err(|e| e.to_string())?;
+        let pointer = format!("/{}", name.replace('.', "/"));
+        let is_usual = usual.pointer(&pointer) == Some(&to);
+        let (group, key) = name.split_once('.').map_or(("", name), |(g, k)| (g, k));
+        let top = all.as_object_mut().ok_or("config.json is not an object")?;
+        let place = if group.is_empty() {
+            &mut *top
+        } else {
+            top.entry(group)
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .ok_or_else(|| format!("{group} is not an object"))?
+        };
+        if is_usual {
+            place.remove(key);
+        } else {
+            place.insert(key.into(), to);
+        }
+        if place.is_empty() && !group.is_empty() {
+            top.remove(group);
+        }
+        // Nothing is saved that would stop every call.
+        serde_json::from_value::<Config>(all.clone()).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+        // Read on every call, so never seen half written.
+        let new = path.with_extension("json.new");
+        std::fs::write(&new, text + "\n")
+            .and_then(|()| std::fs::rename(&new, path))
+            .map_err(|e| format!("cannot save {}: {e}", path.display()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_setting_changes_and_the_rest_stays() {
+        let dir = std::env::temp_dir().join(format!("comochi-change-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.json");
+        let _ = std::fs::remove_file(&file);
+        let raw =
+            || -> Value { serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
+        Config::change(&file, "agents", json!(false)).unwrap();
+        Config::change(&file, "notify.sound", json!(false)).unwrap();
+        assert_eq!(raw(), json!({"agents": false, "notify": {"sound": false}}));
+        assert!(!Config::load(&file).unwrap().agents);
+        // Back to usual: nothing is left for an older CoMochi to refuse.
+        Config::change(&file, "agents", json!(true)).unwrap();
+        Config::change(&file, "notify.sound", json!(true)).unwrap();
+        assert_eq!(raw(), json!({}));
+
+        std::fs::write(&file, "\u{feff}{\"only\": [\"notepad\"]}").unwrap();
+        Config::change(&file, "shells", json!(false)).unwrap();
+        assert_eq!(raw(), json!({"only": ["notepad"], "shells": false}));
+        for (name, bad) in [("shells", json!("maybe")), ("nonsense", json!(1))] {
+            assert!(Config::change(&file, name, bad).is_err());
+        }
+        assert_eq!(raw(), json!({"only": ["notepad"], "shells": false}));
+        std::fs::write(&file, "{ half").unwrap();
+        assert!(Config::change(&file, "shells", json!(true)).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ half");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn missing_means_defaults_and_mistakes_are_not_ignored() {

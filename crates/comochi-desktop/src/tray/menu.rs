@@ -1,5 +1,6 @@
 //! The tray menu: what it offers, and which call each choice makes.
 
+use crate::app::Tab;
 use crate::buddy;
 use comochi_core::access::{colour::Filter, Assistant, Command, Settings};
 use comochi_proto::{method, Mode, Status};
@@ -14,6 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Choice {
+    /// Opens the app.
+    App(Tab),
     Mode(Mode),
     Continue,
     AwakeOff,
@@ -65,7 +68,8 @@ impl Choice {
             Choice::Assistant(which) => {
                 Some((method::ACCESS, json!({"set": "assistant", "to": which})))
             }
-            Choice::Buddy(_)
+            Choice::App(_)
+            | Choice::Buddy(_)
             | Choice::BuddyOnTop(_)
             | Choice::BuddySize(_)
             | Choice::OpenFolder
@@ -163,6 +167,13 @@ fn fill(
     newer: Option<&str>,
     settings: &Settings,
 ) {
+    builder.item(
+        menu,
+        "Open CoMochi",
+        Choice::App(Tab::Controls),
+        false,
+        true,
+    );
     match status {
         None => heading(menu, "CoMochi is not running"),
         Some(status) => {
@@ -280,6 +291,7 @@ fn fill_buddy(
         );
         separator(menu);
     }
+    b.item(menu, "Chat", Choice::App(Tab::Chat), false, true);
     let bindings = settings.bindings();
     let mut tool = |text: &str, command: Command, enabled: bool| {
         let key = bindings.iter().find(|(_, c)| *c == command);
@@ -382,8 +394,8 @@ mod tests {
                 choices: Vec::new(),
             };
             fill_buddy(&mut builder, menu, stopped, true, 120, settings);
-            // The talk entry is first, or after "continue" and a line.
-            let at = if stopped { 2 } else { 0 };
+            // The talk entry is after the chat, and "continue" and a line.
+            let at = if stopped { 3 } else { 1 };
             let state = unsafe { GetMenuState(menu, at, MF_BYPOSITION) };
             unsafe {
                 let _ = DestroyMenu(menu);

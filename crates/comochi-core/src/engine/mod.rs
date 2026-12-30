@@ -226,6 +226,14 @@ impl Engine {
     }
 
     /// The starting mode and a lock both come from the person's settings.
+    /// Whether the person has switched agents off. Their own tools go on.
+    fn off(&self, config: &Config) -> Result<(), String> {
+        if config.agents || self.person {
+            return Ok(());
+        }
+        Err(control::OFF.into())
+    }
+
     fn follow_settings(&mut self, config: &Config) {
         if config.lock_mode || self.chosen.is_none() {
             self.chosen = Some(config.mode);
@@ -371,6 +379,9 @@ impl Engine {
             method::DO,
             method::SCREEN,
         ];
+        if forwarded.contains(&method) || [method::NOTIFY, method::GUIDE].contains(&method) {
+            self.off(&call.config)?;
+        }
         if self.mode() == Mode::Separate && forwarded.contains(&method) {
             if let Some(separate) = &mut self.separate {
                 let only = self

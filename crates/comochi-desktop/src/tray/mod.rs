@@ -7,6 +7,7 @@ mod icon;
 pub mod menu;
 mod updates;
 
+use crate::app::{self, Tab};
 use crate::buddy;
 use comochi_ipc::{connect_or_start, Client};
 use comochi_proto::{method, viewer, Response, Status};
@@ -29,6 +30,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const SESSION: &str = "tray";
 const CLICKED: u32 = WM_APP + 10;
 const REFRESH: u32 = WM_APP + 11;
+/// Open the app, at the part with this number. Answered with `OPENED`.
+const OPEN: u32 = WM_APP + 12;
+const OPENED: isize = 1;
 const TIMER: usize = 1;
 /// Whether a daily update check is due, hourly.
 const UPDATE_TIMER: usize = 2;
@@ -194,6 +198,7 @@ fn choose(window: HWND) {
         return;
     };
     match choice {
+        Choice::App(tab) => app::open(home, tab),
         Choice::Buddy(true) => buddy::show(home),
         Choice::Buddy(false) => buddy::hide(),
         Choice::Exit => unsafe {
@@ -247,6 +252,12 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             }
         }
         REFRESH | WM_TIMER => refresh(window),
+        OPEN => {
+            if let Some(home) = with(|s| s.home.clone()) {
+                app::open(home, w.0.into());
+            }
+            return LRESULT(OPENED);
+        }
         viewer::QUIT => unsafe {
             let _ = DestroyWindow(window);
         },
@@ -260,13 +271,46 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     LRESULT(0)
 }
 
-/// Shows the icon until the person closes it. Only one per data folder.
-pub fn run(home: PathBuf) -> Result<(), String> {
+/// Has the icon that is already there open the app.
+fn ask_to_open(tray: HWND, tab: Tab) -> Result<(), String> {
+    let mut answer = 0;
+    // SAFETY: a message with no pointers, to a window that may even have gone.
+    unsafe {
+        // It may come to the front, as this program could.
+        let mut pid = 0;
+        GetWindowThreadProcessId(tray, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        SendMessageTimeoutW(
+            tray,
+            OPEN,
+            WPARAM(tab as usize),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            5000,
+            Some(&mut answer),
+        );
+        if answer == OPENED as usize {
+            return Ok(());
+        }
+        // One from before the app does not know the message.
+        MessageBoxW(
+            None,
+            w!("An older CoMochi is running. Close its icon by the clock, then open CoMochi again."),
+            w!("CoMochi"),
+            MB_ICONINFORMATION,
+        );
+    }
+    Err("an older icon is running".into())
+}
+
+/// Shows the icon until the person closes it, and the app if `tab` says where to
+/// begin. Only one per data folder.
+pub fn run(home: PathBuf, tab: Option<Tab>) -> Result<(), String> {
     comochi_win::init_ui();
     let pipe = comochi_ipc::pipe_name(&home).map_err(|e| e.to_string())?;
     let class = HSTRING::from(viewer::window_class(&pipe).replace("Viewer", "Tray"));
-    if unsafe { FindWindowW(&class, None) }.is_ok() {
-        return Ok(());
+    if let Ok(tray) = unsafe { FindWindowW(&class, None) } {
+        return tab.map_or(Ok(()), |tab| ask_to_open(tray, tab));
     }
     // Opening the app means wanting it on: start the daemon.
     let daemon = comochi_ipc::sibling("mochid").map_err(|e| e.to_string())?;
@@ -306,6 +350,9 @@ pub fn run(home: PathBuf) -> Result<(), String> {
         }));
         if let Some(home) = with(|s| s.home.clone()).filter(|h| buddy::wanted(h)) {
             buddy::show(home);
+        }
+        if let (Some(home), Some(tab)) = (with(|s| s.home.clone()), tab) {
+            app::open(home, tab);
         }
         let status = with(|s| query(&s.home)).flatten();
         with(|s| s.status = status);

@@ -73,12 +73,14 @@ Source: "{#Root}\assets\comochi-256.png"; DestDir: "{app}\assets"; Flags: ignore
 Source: "{#Root}\assets\comochi.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\CoMochi"; Filename: "{app}\comochi-desktop.exe"; Comment: "CoMochi in the notification area"
+Name: "{group}\CoMochi"; Filename: "{app}\comochi-desktop.exe"; Parameters: "app"; Comment: "Choose what CoMochi does, connect an AI, or chat"
 Name: "{group}\CoMochi agent skill"; Filename: "{app}\skills\comochi\SKILL.md"
 Name: "{group}\Uninstall CoMochi"; Filename: "{uninstallexe}"
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CoMochi"; ValueData: """{app}\comochi-desktop.exe"""; Flags: uninsdeletevalue; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CoMochi"; ValueData: """{app}\comochi-desktop.exe"""; Flags: uninsdeletevalue; Tasks: startup; Check: StartupWanted
+; Made in the app instead: removed with it all the same.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "CoMochi"; Flags: uninsdeletevalue
 
 [InstallDelete]
 ; Programs moved aside by an earlier update, once nothing runs them.
@@ -91,7 +93,7 @@ Type: files; Name: "{app}\*.old"
 ; An update (also a silent one, from "mochictl update") brings back the icon
 ; if it was showing; a first install offers to start it.
 Filename: "{app}\comochi-desktop.exe"; Flags: nowait; Check: TrayWasRunning
-Filename: "{app}\comochi-desktop.exe"; Description: "Start CoMochi now"; Flags: postinstall nowait skipifsilent; Check: not TrayWasRunning
+Filename: "{app}\comochi-desktop.exe"; Parameters: "app"; Description: "Open CoMochi now"; Flags: postinstall nowait skipifsilent; Check: not TrayWasRunning
 
 [Code]
 const
@@ -102,10 +104,20 @@ const
 var
   { The notification-area icon was showing before the install stopped it. }
   TrayShowing: Boolean;
+  { CoMochi was installed here before. }
+  Updating: Boolean;
 
 function TrayWasRunning: Boolean;
 begin
   Result := TrayShowing;
+end;
+
+{ Whether to add the sign-in entry. A silent update remembers the choice made at
+  the first install; the person may have switched it off in the app since. }
+function StartupWanted: Boolean;
+begin
+  Result := not (WizardSilent and Updating) or
+    RegValueExists(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'CoMochi');
 end;
 
 { Stops a running CoMochi so its files can be replaced or removed. }
@@ -125,6 +137,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  Updating := FileExists(ExpandConstant('{app}\mochictl.exe'));
   StopCoMochi(ExpandConstant('{app}'));
   Result := '';
 end;

@@ -25,6 +25,7 @@ Optional. All keys are optional.
 
 | Key | Values | Meaning |
 |---|---|---|
+| `agents` | `true` (default), `false` | The main switch. Off refuses every agent call except status, the mode and keep-awake, and ends one under way after its current step |
 | `approval` | `allow` (default), `ask` | Ask before an agent first uses an app |
 | `shells` | `true` (default), `false` | Terminals, shells and script hosts (cmd, PowerShell, Windows Terminal, WSL, regedit and the like) may be used |
 | `launchers` | `true` (default), `false` | File Explorer, Start, search and Task Manager may be driven; otherwise view only |
@@ -76,6 +77,7 @@ file that cannot be parsed denies every app.
 | `audit.jsonl` | One line per action: time, session, mode, app, step, result. No text or screen content |
 | `access.json` | The person's [access tools](access.md): keys, filters, voice, dictation, assistant |
 | `buddy.json` | The [mochi on the desktop](mochi.md): whether, where and how large |
+| `app-view\` | What the [app](app.md)'s web view keeps; can be deleted |
 | `assistant\` | Where a chosen assistant runs; holds only how to reach CoMochi |
 | `power-journal.json` | Power settings changed and not yet put back |
 | `pictures\` | Screenshots saved by `mochictl look` (latest 20) |

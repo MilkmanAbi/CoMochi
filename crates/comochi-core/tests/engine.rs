@@ -3,6 +3,7 @@
 
 use comochi_core::approval::{Answer, Prompt, Question};
 use comochi_core::awake::{Power, PowerStatus, Setting, Values};
+use comochi_core::config::Config;
 use comochi_core::notify::{Notice, Reply};
 use comochi_core::platform::*;
 use comochi_core::present::{Chime, Colours, Overlay, Panel, Presenter};
@@ -42,6 +43,8 @@ struct World {
     clicks: Vec<(i32, i32)>,
     replies: Vec<(u64, Reply)>,
     stop_by_key: bool,
+    /// The person switches agents off in this file.
+    switch_off: Option<PathBuf>,
     /// The person's last click anywhere, and presses on the guide panel.
     last_click: Option<(i32, i32)>,
     presses: Vec<usize>,
@@ -91,6 +94,7 @@ impl Default for World {
             clicks: Vec::new(),
             replies: Vec::new(),
             stop_by_key: false,
+            switch_off: None,
             last_click: None,
             presses: Vec::new(),
             asked: Vec::new(),
@@ -147,6 +151,9 @@ fn acted(world: &Shared, what: String, rules: InputRules) -> Acted {
     // The person presses the stop shortcut during this action.
     if std::mem::take(&mut w.stop_by_key) {
         w.replies.push((0, Reply::Stop));
+    }
+    if let Some(file) = w.switch_off.take() {
+        Config::change(&file, "agents", json!(false)).unwrap();
     }
     if std::mem::take(&mut w.stop_during_next) {
         w.stop = true;
@@ -672,6 +679,59 @@ impl Drop for Rig {
 /// is off limits.
 fn allow() -> Value {
     json!({"approval": "allow", "shells": false})
+}
+
+#[test]
+fn agents_switched_off_can_do_nothing_until_the_person_changes_it() {
+    let mut rig = Rig::new("off", allow());
+    rig.read_form();
+    let file = rig.home.join("config.json");
+    let agents = |on: bool| Config::change(&file, "agents", json!(on)).unwrap();
+    agents(false);
+    for (method, params) in [
+        ("apps", json!({})),
+        ("state", json!({"w": 1})),
+        ("state", json!({"w": 1, "wait": 5})),
+        ("look", json!({"w": 1})),
+        ("act", json!({"w": 1, "steps": ["key enter"]})),
+        ("assist", json!({})),
+        ("do", json!({"action": "windows"})),
+        ("screen", json!({})),
+        ("notify", json!({"text": "hello"})),
+        ("guide", json!({})),
+    ] {
+        // Calling itself the tray changes nothing.
+        for session in ["a", "tray", "buddy"] {
+            let reply = rig.call_as(session, method, params.clone());
+            let text = reply.joined_text();
+            assert!(!reply.ok && text.starts_with("off:"), "{method}: {text}");
+        }
+    }
+    let request = Request {
+        id: 1,
+        session: "a".into(),
+        method: "state".into(),
+        params: json!({"w": 1, "wait": 5}),
+    };
+    let Some(Err(refused)) = rig.engine.begin_wait(&request) else {
+        panic!("it waits");
+    };
+    assert!(refused.joined_text().starts_with("off:"));
+    rig.ok("status", json!({}));
+    rig.ok("mode", json!({}));
+    rig.ok("awake", json!({"on": false}));
+    // The person's own tools go on.
+    let wish = rig
+        .engine
+        .wish(json!({"action": "click", "target": "Apply"}), FORM);
+    assert!(wish.ok, "{}", wish.joined_text());
+    agents(true);
+    rig.read_form();
+    // Halfway through several steps.
+    rig.world.borrow_mut().switch_off = Some(file.clone());
+    let steps = json!({"w": 1, "steps": ["click 2", "click 2", "click 2"], "obs": "none"});
+    let text = rig.fails("act", steps, "off:");
+    assert!(text.starts_with("fail 2/3"), "{text}");
 }
 
 #[test]

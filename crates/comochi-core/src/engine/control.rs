@@ -13,6 +13,8 @@ use std::time::Instant;
 
 pub(super) const STOPPED: &str =
     "stopped: the user pressed Esc. Ask them before going on, then call mode to resume";
+pub(super) const OFF: &str =
+    "off: the user has switched agents off in the CoMochi app. Only they can switch them on; ask them";
 pub(super) const PAUSED: &str =
     "paused: the user is using the mouse or keyboard; wait until they stop, then retry";
 pub(super) const IN_USE: &str =

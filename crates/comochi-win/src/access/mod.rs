@@ -23,6 +23,7 @@ mod player;
 use crate::speech::{self, Reader};
 use crate::uia::{Tree, Walker};
 use crate::{act, capture, magnify, ocr, overlay, white, win};
+pub use assistant::on_path;
 use comochi_core::access::hear::{dictated, Dictated, Heard, Vocabulary};
 use comochi_core::access::keys::{Key, Layer, Meaning};
 use comochi_core::access::point::{self, Grid, Scan, Scanned};
@@ -85,6 +86,8 @@ enum Event {
     Wished(Result<Option<Heard>, String>, isize),
     /// A question for the assistant, if one was heard.
     Asked(Result<Option<String>, String>, isize),
+    /// A question typed in the app, which shows the answer itself.
+    Chat(String, Sender<Result<String, String>>),
     /// What the assistant said; none if it was stopped.
     Answered(Result<Option<String>, String>),
     /// A dictated sentence, for the dictation with this number.
@@ -146,6 +149,16 @@ impl Access {
     pub fn save(&self, file: PathBuf, window: Option<String>) -> Result<String, String> {
         self.ask(|tx| Event::Save(file, window, tx))
     }
+    /// Asks the assistant and waits for the whole answer, which is not spoken.
+    /// `Command::Hush` stops it.
+    pub fn chat(&self, question: &str) -> Result<String, String> {
+        let (tx, rx) = mpsc::channel();
+        let gone = |_| "the access tools are not running; see the daemon log".to_string();
+        self.events
+            .send(Event::Chat(question.into(), tx))
+            .map_err(|_| gone(()))?;
+        rx.recv().map_err(|_| gone(()))?
+    }
     pub fn status(&self) -> Result<String, String> {
         self.ask(Event::Status)
     }
@@ -178,6 +191,8 @@ struct Asking {
     stop: Arc<AtomicBool>,
     /// When it was last heard to be at work.
     ticked: Instant,
+    /// Where the answer goes, if it was asked in the app.
+    chat: Option<Sender<Result<String, String>>>,
 }
 
 /// Writing by voice into one window.
@@ -989,9 +1004,23 @@ impl Tools {
 
     /// Hands a question to the assistant.
     fn consult(&mut self, question: &str, window: isize) {
+        match self.put(question, window, None) {
+            // Said back, because it may have been misheard.
+            Ok(()) => self.tell(format!("Asking: {question}")),
+            Err(problem) => self.say(problem),
+        }
+    }
+
+    /// Starts the assistant on a question.
+    fn put(
+        &mut self,
+        question: &str,
+        window: isize,
+        chat: Option<Sender<Result<String, String>>>,
+    ) -> Result<(), String> {
         // Two at once could not both be stopped, or keep one conversation.
         if self.asking.is_some() {
-            return self.say(BUSY);
+            return Err(BUSY.into());
         }
         let title = win::info(window as _).map_or(String::new(), |i| i.title);
         let home = self.file.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -1000,15 +1029,10 @@ impl Tools {
             .with_file_name("mochictl.exe");
         // Without it the assistant would answer, but see and do nothing.
         if !ctl.is_file() {
-            return self.say("CoMochi is not installed properly: mochictl is missing.");
+            return Err("CoMochi is not installed properly: mochictl is missing.".into());
         }
         let assistant = self.settings.assistant;
-        let job = match self.talk.job(assistant, question, &title, &home, &ctl) {
-            Ok(job) => job,
-            Err(problem) => return self.say(problem),
-        };
-        // Said back, because it may have been misheard.
-        self.tell(format!("Asking: {question}"));
+        let job = self.talk.job(assistant, question, &title, &home, &ctl)?;
         let stop = Arc::new(AtomicBool::new(false));
         let (events, theirs) = (self.events.clone(), Arc::clone(&stop));
         std::thread::spawn(move || {
@@ -1017,7 +1041,30 @@ impl Tools {
         self.asking = Some(Asking {
             stop,
             ticked: Instant::now(),
+            chat,
         });
+        Ok(())
+    }
+
+    fn answered(&mut self, answer: Result<Option<String>, String>) {
+        let chat = self.asking.take().and_then(|a| a.chat);
+        match &answer {
+            Ok(Some(_)) => self.talk.answered(),
+            Ok(None) => {}
+            Err(_) => self.talk.forget(),
+        }
+        if let Some(chat) = chat {
+            let _ = chat.send(answer.and_then(|text| text.ok_or("Stopped.".into())));
+            return;
+        }
+        match answer {
+            Ok(Some(text)) => self.tell(words::aloud(&text, MOST_SAID)),
+            Ok(None) => self.signal(Signal::Close),
+            Err(problem) => {
+                self.signal(Signal::Unknown);
+                self.tell(problem);
+            }
+        }
     }
 
     /// What can be said about a window now, typed or aloud.
@@ -1435,19 +1482,16 @@ impl Tools {
                     }
                     Err(problem) => self.say(problem),
                 },
-                Ok(Event::Answered(answer)) => {
-                    self.asking = None;
-                    match answer {
-                        Ok(Some(text)) => {
-                            self.talk.answered();
-                            self.tell(words::aloud(&text, MOST_SAID));
-                        }
-                        Ok(None) => self.signal(Signal::Close),
-                        Err(problem) => {
-                            self.talk.forget();
-                            self.signal(Signal::Unknown);
-                            self.tell(problem);
-                        }
+                Ok(Event::Answered(answer)) => self.answered(answer),
+                Ok(Event::Chat(question, reply)) => {
+                    // Asked from CoMochi's own window: what is meant is the one
+                    // the person was in before it.
+                    let window = win::list()
+                        .into_iter()
+                        .find(|w| !w.minimized && w.app != "comochi-desktop.exe")
+                        .map_or(0, |w| w.id as isize);
+                    if let Err(problem) = self.put(&question, window, Some(reply.clone())) {
+                        let _ = reply.send(Err(problem));
                     }
                 }
                 Ok(Event::Dictated(number, said)) => self.write_down(number, &said),
@@ -1598,6 +1642,7 @@ mod tests {
         tools.asking = Some(Asking {
             stop: Arc::clone(&working),
             ticked: Instant::now(),
+            chat: None,
         });
         tools.listening = Some(Arc::clone(&open));
         // Typed, or heard while the first was being asked.
@@ -1607,6 +1652,31 @@ mod tests {
         tools.command(Command::Hush, None).unwrap();
         assert!(working.load(SeqCst), "the first one can still be stopped");
         assert!(open.load(SeqCst), "the microphone closes");
+    }
+
+    #[test]
+    fn a_chat_gets_the_whole_answer_and_nothing_is_said() {
+        let mut tools = quiet_tools();
+        let long = "Line one.\n\n**Two** -5.".repeat(400);
+        for (answer, expected) in [
+            (Ok(Some(long.clone())), Ok(long)),
+            (Ok(None), Err("Stopped.".to_string())),
+            (Err("no".to_string()), Err("no".to_string())),
+        ] {
+            let (chat, reply) = mpsc::channel();
+            tools.asking = Some(Asking {
+                stop: Arc::default(),
+                ticked: Instant::now(),
+                chat: Some(chat),
+            });
+            assert_eq!(tools.put("another", 0, None), Err(BUSY.into()));
+            tools.answered(answer);
+            assert_eq!(reply.recv().unwrap(), expected);
+        }
+        assert_eq!(tools.last_said, "");
+        assert_eq!(tools.pulse.lock().unwrap().told, 0);
+        // No assistant is chosen.
+        assert!(tools.put("hi", 0, None).is_err());
     }
 
     #[test]
