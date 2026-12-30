@@ -317,6 +317,11 @@ impl Buddy {
                 let how = if hide { SW_HIDE } else { SW_SHOWNOACTIVATE };
                 let _ = unsafe { ShowWindow(window, how) };
             }
+            // Windows can take "on top" away (a full-screen window, a shell
+            // restart), and a pinned mochi that hides behind them is lost.
+            if !hide && self.settings.on_top {
+                self.on_top(window);
+            }
         }
         let idle_for = untouched();
         let mood = mood_of(self, idle_for);
@@ -398,14 +403,14 @@ impl Buddy {
             layout,
             self.words.as_ref().map(|w| &w.bubble),
         ) {
-            Ok(canvas) => {
-                if let Err(e) = canvas.show(window, corner, alpha) {
-                    eprintln!("buddy: {}", e.message());
-                }
-            }
+            // Remembered only once it is on the screen: one that failed is
+            // tried again, or the mochi would stay invisible until it moved.
+            Ok(canvas) => match canvas.show(window, corner, alpha) {
+                Ok(()) => self.drawn = Some(state),
+                Err(e) => eprintln!("buddy: {}", e.message()),
+            },
             Err(e) => eprintln!("buddy: {e}"),
         }
-        self.drawn = Some(state);
     }
 
     fn on_top(&self, window: HWND) {
