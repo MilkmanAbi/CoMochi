@@ -61,9 +61,9 @@ pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 1
   <h2>Agents</h2>
   <div class="card">
     <label class="row"><span>Agents can use this PC<small>Off stops every connected AI at once.</small></span><input type="checkbox" data-config="agents"></label>
-    <label class="row"><span>Ask me before an agent uses a new app</span><input type="checkbox" data-config="approval"></label>
+    <label class="row"><span>Ask me before an agent uses a new app</span><input type="checkbox" data-config="approval separate.approval"></label>
     <label class="row"><span>Allow terminals</span><input type="checkbox" data-config="shells"></label>
-    <label class="row"><span>Allow File Explorer and Start</span><input type="checkbox" data-config="launchers"></label>
+    <label class="row"><span>Allow File Explorer and Start</span><input type="checkbox" data-config="launchers separate.launchers"></label>
   </div>
   <h2 id="how">How agents work</h2>
   <div class="card" role="radiogroup" aria-labelledby="how">
@@ -81,7 +81,7 @@ pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 1
   </div>
   <h2>Startup</h2>
   <div class="card">
-    <label class="row"><span>Start CoMochi when I sign in<small>As an icon by the clock. The mochi comes too if it is on.</small></span><input type="checkbox" id="startup"></label>
+    <label class="row"><span>Start CoMochi when I sign in<small id="startup-note"></small></span><input type="checkbox" id="startup"></label>
     <label class="row"><span>Look for updates once a day</span><input type="checkbox" data-config="updates"></label>
   </div>
   <div class="buttons"><button id="open">Open settings folder</button><small id="version"></small></div>
@@ -163,19 +163,22 @@ function show(s) {
   if (s.problem) complain(s.problem);
 
   for (const box of all("[data-config]")) {
-    const value = box.dataset.config.split(".").reduce((v, k) => v[k], s.config);
-    box.checked = value === true || value === "ask";
+    // The separate desktop has some switches of its own. Two that differ are
+    // shown as the more open one, so nothing looks safer than it is.
+    const values = box.dataset.config.split(" ").map(name => name.split(".").reduce((v, k) => v[k], s.config));
+    box.checked = values.every(v => v === "ask") || values.some(v => v === true);
     box.disabled = !!s.problem;
   }
   for (const r of all("[name=mode]")) {
     r.checked = r.value === s.mode;
-    r.disabled = !!s.problem || s.config.lock_mode || s.daemon !== "running";
+    r.disabled = !!s.problem || s.config.lock_mode || s.daemon !== "running" || (r.value === "separate" && !agents);
   }
   $("buddy").checked = s.buddy;
   $("tools").checked = s.tools;
   $("tools").disabled = s.daemon !== "running";
   $("leader").textContent = "Hear, see and use windows your way. Press " + s.leader.split("+").map(k => k[0].toUpperCase() + k.slice(1)).join("+") + ", then a key.";
-  $("startup").checked = !!s.startup;
+  $("startup").checked = !!s.startup?.on;
+  $("startup-note").textContent = s.startup?.other ? "Now starts another CoMochi: " + s.startup.other : "As an icon by the clock. The mochi comes too if it is on.";
   $("startup").disabled = s.startup === null;
   $("version").textContent = "CoMochi " + s.version;
   $("config").textContent = s.copy;
@@ -187,6 +190,9 @@ function show(s) {
   $("ask").hidden = !chosen || choosing;
   $("log").hidden = !chosen || choosing;
   $("hint").hidden = agents || !chosen || choosing;
+  // Also for a question from before the window was closed, or asked by voice.
+  $("send").hidden = busy || s.thinking;
+  $("stop").hidden = !$("send").hidden;
   $("change").hidden = !chosen || busy;
   $("change").textContent = choosing ? "Done" : "Change who answers";
 }
@@ -243,9 +249,11 @@ for (const t of all("[role=tab]")) {
   };
 }
 
-for (const box of all("[data-config]")) box.onchange = () => {
-  const name = box.dataset.config;
-  change({ do: "config", name, to: name === "approval" ? (box.checked ? "ask" : "allow") : box.checked });
+for (const box of all("[data-config]")) box.onchange = async () => {
+  const names = box.dataset.config.split(" "), on = box.checked;
+  for (const name of names) {
+    if (!await change({ do: "config", name, to: name.endsWith("approval") ? (on ? "ask" : "allow") : on })) return;
+  }
 };
 for (const r of all("[name=mode]")) r.onchange = () => change({ do: "mode", to: r.value });
 $("buddy").onchange = e => change({ do: "buddy", to: e.target.checked });
@@ -279,20 +287,16 @@ function say(text, who) {
 $("ask").onsubmit = async e => {
   e.preventDefault();
   const text = $("question").value.trim();
-  if (!text || busy) return;
+  if (!text || busy || state.thinking) return;
   $("question").value = "";
   busy = true;
   say(text, "me");
   const thinking = say("Thinking…", "");
-  $("send").hidden = true;
-  $("stop").hidden = false;
   show(state);
   const answer = await send({ do: "chat", text });
   thinking.remove();
   say(answer.text, answer.ok ? "" : "bad");
   busy = false;
-  $("send").hidden = false;
-  $("stop").hidden = true;
   show(state);
   $("question").focus();
 };

@@ -699,6 +699,9 @@ fn agents_switched_off_can_do_nothing_until_the_person_changes_it() {
         ("screen", json!({})),
         ("notify", json!({"text": "hello"})),
         ("guide", json!({})),
+        ("mode", json!({"set": "separate"})),
+        ("desktop", json!({"command": "open"})),
+        ("desktop", json!({"command": "enable"})),
     ] {
         // Calling itself the tray changes nothing.
         for session in ["a", "tray", "buddy"] {

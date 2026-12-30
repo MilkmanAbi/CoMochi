@@ -7,8 +7,9 @@ the window leaves CoMochi running; it is only a place to change things.
 
 - **Controls:** whether agents may use this PC at all, what they may touch, how
   they share the screen with you, the mochi, the access tools, and starting with
-  Windows. *Agents can use this PC* is the main switch: off refuses every agent
-  and ends one that is working after the step it is on. Your own access tools go
+  Windows. *Agents can use this PC* is the main switch: off keeps
+  every agent from seeing or using anything, and ends one that is working after
+  the step it is on. Your own access tools go
   on working.
 - **Connect:** one click adds CoMochi's MCP server to Claude Code, Codex or
   VS Code, using that app's own command. For any other app, copy the settings.
@@ -17,7 +18,9 @@ the window leaves CoMochi running; it is only a place to change things.
   choose one. Here answers are shown in full and not read aloud. "This window"
   means the last one you used.
 
-Agents cannot see or use this window. The app has no settings of its own; it
+CoMochi never lists this window for agents. An agent with a shell of its own could
+still edit the settings files, as any program can. The app has no settings of its
+own; it
 changes the files described in [configuration.md](configuration.md).
 
 For a clean screen, such as when recording, turn off *Mochi on the desktop* and

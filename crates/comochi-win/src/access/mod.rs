@@ -1547,8 +1547,9 @@ impl Tools {
                 self.say(text);
             }
         }
-        // Someone who cannot see it needs to hear that it is still at work.
-        if let Some(asking) = &mut self.asking {
+        // Someone who cannot see it needs to hear that it is still at work. The
+        // chat shows it.
+        if let Some(asking) = self.asking.as_mut().filter(|a| a.chat.is_none()) {
             if asking.ticked.elapsed() >= STILL_AT_IT {
                 asking.ticked = Instant::now();
                 self.signal(Signal::Step);

@@ -1,6 +1,7 @@
 //! What the page can ask for, and what it shows.
 
-use super::{connect, startup::Startup};
+use super::connect;
+use super::startup::{self, Startup};
 use crate::buddy;
 use comochi_core::access;
 use comochi_core::config::Config;
@@ -95,7 +96,12 @@ pub fn state(home: &Path, health: &Health) -> Value {
         "leader": tools.as_ref().map(|t| t.leader.clone()).unwrap_or_default(),
         "assistant": tools.map(|t| t.assistant).unwrap_or_default(),
         "buddy": buddy::is_shown(),
-        "startup": everyday.then(|| Startup::default().is_on()),
+        "startup": everyday.then(|| {
+            let program = Startup::default().program();
+            let ours = std::env::current_exe().unwrap_or_default();
+            let on = program.as_deref().is_some_and(|p| startup::same(p, &ours));
+            json!({"on": on, "other": program.filter(|_| !on)})
+        }),
         "apps": connect::list(&ctl),
         "copy": connect::config(&ctl),
         "version": env!("CARGO_PKG_VERSION"),

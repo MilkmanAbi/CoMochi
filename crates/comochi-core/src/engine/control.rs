@@ -88,6 +88,10 @@ impl Engine {
                     self.mode().name()
                 ));
             }
+            // That would open a desktop for an agent.
+            if wanted == Mode::Separate {
+                self.off(&call.config)?;
+            }
             // Only the person can undo their stop.
             if self.stopped {
                 match self.approvals.ask("resume", Question::Resume) {
@@ -266,6 +270,9 @@ impl Engine {
 
     pub(super) fn desktop(&mut self, call: &Call, params: &Value) -> Result<Reply, String> {
         let command = params["command"].as_str().unwrap_or("status");
+        if ["enable", "open"].contains(&command) {
+            self.off(&call.config)?;
+        }
         let separate = self
             .separate
             .as_mut()

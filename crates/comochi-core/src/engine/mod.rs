@@ -225,7 +225,6 @@ impl Engine {
         }
     }
 
-    /// The starting mode and a lock both come from the person's settings.
     /// Whether the person has switched agents off. Their own tools go on.
     fn off(&self, config: &Config) -> Result<(), String> {
         if config.agents || self.person {
@@ -234,6 +233,7 @@ impl Engine {
         Err(control::OFF.into())
     }
 
+    /// The starting mode and a lock both come from the person's settings.
     fn follow_settings(&mut self, config: &Config) {
         if config.lock_mode || self.chosen.is_none() {
             self.chosen = Some(config.mode);

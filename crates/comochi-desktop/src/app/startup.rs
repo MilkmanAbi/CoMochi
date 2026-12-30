@@ -24,6 +24,11 @@ impl Default for Startup {
     }
 }
 
+/// Whether a start-up line is for this program.
+pub fn same(line: &str, program: &Path) -> bool {
+    Path::new(line).as_os_str().eq_ignore_ascii_case(program)
+}
+
 fn done(code: WIN32_ERROR) -> Result<(), String> {
     match code {
         ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
@@ -39,8 +44,11 @@ impl Startup {
         }
     }
 
-    pub fn is_on(&self) -> bool {
+    /// The program that starts, if one does.
+    pub fn program(&self) -> Option<String> {
         let name = HSTRING::from(NAME);
+        let mut line = [0u16; 1024];
+        let mut length = size_of_val(&line) as u32;
         let mut state = [0u8; 64];
         let mut size = state.len() as u32;
         // SAFETY: the buffer and its size belong together.
@@ -51,8 +59,8 @@ impl Startup {
                 &name,
                 RRF_RT_REG_SZ,
                 None,
-                None,
-                None,
+                Some(line.as_mut_ptr().cast()),
+                Some(&mut length),
             );
             let known = RegGetValueW(
                 HKEY_CURRENT_USER,
@@ -63,8 +71,21 @@ impl Startup {
                 Some(state.as_mut_ptr().cast()),
                 Some(&mut size),
             );
-            there == ERROR_SUCCESS && !(known == ERROR_SUCCESS && state[0] % 2 == 1)
+            if there != ERROR_SUCCESS || (known == ERROR_SUCCESS && state[0] % 2 == 1) {
+                return None;
+            }
         }
+        let end = line.iter().position(|c| *c == 0)?;
+        Some(
+            String::from_utf16_lossy(&line[..end])
+                .trim_matches('"')
+                .into(),
+        )
+    }
+
+    #[cfg(test)]
+    fn is_on(&self) -> bool {
+        self.program().is_some()
     }
 
     pub fn set(&self, on: bool, program: &Path) -> Result<(), String> {
@@ -103,7 +124,8 @@ mod tests {
         assert!(!startup.is_on());
         startup.set(false, program).unwrap();
         startup.set(true, program).unwrap();
-        assert!(startup.is_on());
+        let line = startup.program().unwrap();
+        assert!(same(&line, program) && !same(&line, Path::new(r"C:\other.exe")));
         for (first, on) in [(3u8, false), (2, true)] {
             let state = [first, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
             let set = unsafe {

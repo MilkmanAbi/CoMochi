@@ -25,7 +25,7 @@ Optional. All keys are optional.
 
 | Key | Values | Meaning |
 |---|---|---|
-| `agents` | `true` (default), `false` | The main switch. Off refuses every agent call except status, the mode and keep-awake, and ends one under way after its current step |
+| `agents` | `true` (default), `false` | The main switch. Off refuses every agent call except status, keep-awake and changing the mode (but not to the separate desktop), and ends one under way after its current step |
 | `approval` | `allow` (default), `ask` | Ask before an agent first uses an app |
 | `shells` | `true` (default), `false` | Terminals, shells and script hosts (cmd, PowerShell, Windows Terminal, WSL, regedit and the like) may be used |
 | `launchers` | `true` (default), `false` | File Explorer, Start, search and Task Manager may be driven; otherwise view only |
