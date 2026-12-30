@@ -42,7 +42,8 @@ own. A `look` taken through one and a click at `@x,y` sent through the other
 will not line up. Stay with one, or pass `--session` (or `COMOCHI_SESSION`) to
 share.
 
-`mochictl` lives where CoMochi was built (`target\release\mochictl.exe`). Run
+`mochictl` is on PATH if the installer was asked to add it; otherwise it is in
+CoMochi's folder (`target\release` if built from source). Run
 `mochictl guide` for the full reference.
 
 ## The loop: text first
@@ -79,7 +80,8 @@ scroll 7 0                               bring element 7 into view
 scroll 7 down 2 | scroll @x,y up
 draw 5 10,50 90,50 | 20,20 80,80         pen strokes, % of 5's box (or @x,y of the last look)
 drag 3 @400,90 | hover 3 | tap 3
-wait text 'Saved' 10 | wait gone 12 | wait idle
+wait text 'Saved' 10 | wait gone 12 | wait idle | wait for 'Save' 10 (a control)
+try click 'Accept'                       skipped, not failed, if it is not there
 ```
 
 `@x,y` are pixels of **your last `look`** of that window. Look again after
@@ -128,6 +130,10 @@ On the separate desktop:
 
 - **Forms:** read once, then one `act` with every `set` or `type` and the
   final click.
+- **New windows:** `act 1 "click 'Save as'" --follow` and `open notepad
+  --follow` also read the window that opens, saving a turn.
+- **Watching:** `state 1 --since v12 --wait 20` answers as soon as something
+  changes. Do not poll.
 - **Copying text:** `select 12 15` then `key ctrl+c` (no drag needed). Paste
   with `act <other> "key ctrl+v"`.
 - **Drawing:** compute the points with a script. Each `draw` takes up to 120
@@ -169,6 +175,12 @@ notification.
 Only when the user asks: `mochictl update --check` says whether a newer
 version is out, and `mochictl update` installs it. That stops CoMochi for a
 moment; an MCP connection keeps the old version until the agent restarts.
+
+## The person's own tools
+
+`mochictl access` (hearing windows, keys, voice, colour filters) belongs to the
+user. Tell them about it if they find the screen, mouse or keyboard hard to use,
+but change its settings only when they ask.
 
 ## Hard limits
 

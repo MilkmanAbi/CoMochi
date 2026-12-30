@@ -74,6 +74,7 @@ file that cannot be parsed denies every app.
 | File | What |
 |---|---|
 | `audit.jsonl` | One line per action: time, session, mode, app, step, result. No text or screen content |
+| `access.json` | The person's [access tools](access.md): keys, filters, voice |
 | `power-journal.json` | Power settings changed and not yet put back |
 | `pictures\` | Screenshots saved by `mochictl look` (latest 20) |
 | `logs\` | Daemon, viewer and tray logs |

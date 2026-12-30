@@ -63,6 +63,8 @@ invoke 5 expand            invoke | toggle | select | expand | collapse | focus
 wait idle                  until the app stops changing
 wait text 'Saved' 10       until text appears (seconds)
 wait gone 12               until element 12 disappears
+wait for 'Save' 10         until a control of that name can be used
+try click 'Accept'         skipped, not failed, if it is not there
 ```
 
 Text is taken as written, backslashes included; outer quotes are optional. For
@@ -77,6 +79,10 @@ mochictl state 1
 mochictl act 1 "set 2 'hello'" "click 3"
 mochictl look 1 --marks
 ```
+
+`--follow` (on `act` and `open`) also reads a window the steps open, saving a
+turn. `state 1 --since abc --wait 20` answers as soon as the window changes.
+Consecutive `set`s run as one, so put a form in a single `act`.
 
 In a reply, `+` marks new lines, `~` changed, `-` removed; `hidden` lines sit
 behind a dialog and `back` means they returned.

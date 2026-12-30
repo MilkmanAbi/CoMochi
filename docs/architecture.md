@@ -13,7 +13,7 @@ you ──── tray ──> comochi-desktop ┘                 │
 | Crate | Responsibility | May depend on |
 |---|---|---|
 | `comochi-proto` | The API: messages, method names, modes, tool definitions, agent guide | nothing of ours |
-| `comochi-core` | The engine: UI text model, refs and deltas, steps, modes, policy, approvals, keep-awake rules, pictures, assist steps, notices. No OS code | proto |
+| `comochi-core` | The engine: UI text model, refs and deltas, steps, modes, policy, approvals, keep-awake rules, pictures, assist steps, notices, plain words, and the logic of the access tools. No OS code | proto |
 | `comochi-win` | Windows: windows, accessibility, input and touch, focus, overlays, notifications, zoom, speech, dialogs, power, child sessions | core, proto |
 | `comochi-ipc` | The pipe and starting the daemon | proto |
 | `comochi-mcp` | MCP protocol translation | proto |
@@ -104,6 +104,18 @@ Calls are carried out one at a time. In separate mode, `apps`, `state`, `look` a
   mode and mixed into the audit of actions).
 - **Safety:** notifications and captions name CoMochi and carry no links; see
   [assist.md](assist.md).
+
+### The person's tools do not wait for agents
+
+A batch from an agent can hold the engine for minutes. The access tools
+(`comochi-win/src/access`) therefore run on a thread of their own, with their own
+connection to the accessibility tree, and calls to them are answered on the
+connection's thread. Only a wish ("click Save") goes through the engine, because
+it is an action like any other. Marks are drawn in separate windows for agents,
+the person and the pointer, so nobody clears anybody else's.
+
+The keyboard is hooked only between the leader key and the end of the command.
+Escape gives it back from inside the hook, whatever the rest is doing.
 
 ### Messages are Windows notifications
 

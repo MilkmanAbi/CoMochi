@@ -14,6 +14,8 @@ reply text.
 | `notify` | `notify` | `mochictl notify` |
 | `mode` | `mode` | `mochictl mode` |
 | `awake` | `awake` | `mochictl awake` |
+| `screen` | `screen` (`--simple`) | `mochictl screen` |
+| `do` | `do` (`--simple`) | `mochictl do` |
 
 A reply is `ok` or not, with text and sometimes a picture.
 
@@ -24,6 +26,7 @@ A reply is `ok` or not, with text and sometimes a picture.
 | `q` | Only windows whose title or program contains this |
 | `open` | Start a program: a name (`notepad`) or a local `.exe` path |
 | `args` | Arguments for `open`, a list of strings; see below |
+| `follow` | Also read the window it opens |
 
 Window numbers (`w1`, `w2`, ...) stay the same while the daemon runs.
 
@@ -69,6 +72,9 @@ is new, `~` changed, `-` removed, `hidden` is behind a dialog and `back` is
 visible again. If `since` names a version that is no longer held, the full state
 is sent and says so.
 
+`wait` (seconds) with `since` answers as soon as the window differs from that
+version, or when the time is up. Other callers are served meanwhile.
+
 ## look
 
 | Parameter | Meaning |
@@ -90,6 +96,7 @@ choose it); only the latest 20 are kept.
 | `steps` | Up to 40 steps, each a string or an array |
 | `obs` | What to return afterwards: `delta` (default), `state`, `none` |
 | `limit` | Seconds the batch may run, 5 to 600 (default 25) |
+| `follow` | If the steps open another window, read it too |
 
 A target is a ref from `state`, `@x,y` (a point of the last picture or of
 `look --text`), or a name: `"Save"`, `button:Save`, `edit:"First name"`,
@@ -125,6 +132,8 @@ controls match, the reply lists them with refs instead of guessing.
 | `wait idle 5` | `["wait", "idle", 5]` |
 | `wait text 'Saved' 10` | `["wait", "text", "Saved", 10]` |
 | `wait gone 12` | `["wait", "gone", 12]` |
+| `wait for 'Save' 10` | `["wait", "for", "Save", 10]` (until a control of that name can be used) |
+| `try click 'Accept'` | `["try", "click", "Accept"]` (skipped if it is not there) |
 
 In a string step, text is taken as written, backslashes included; one pair of
 outer quotes is removed and there are no escapes. For line breaks or tabs use the
@@ -236,6 +245,16 @@ Replies: `n4 shown`, `n4 answer: Yes`, `n4 the user pressed Stop`,
 Each session has one hold; a new request replaces it. A hold from an MCP client
 that has neither `minutes` nor `pid` ends when that client disconnects.
 
+## screen and do
+
+The same engine in plain words, for small models and for people. `screen`
+(`window`, `find`) returns a short numbered list of what can be used. `do` takes
+`text` ("type hello into Name then click Apply") or `action`, `target` and
+`text`, and an optional `window`. It answers with what happened and the list as
+it is now; an error ends with the call to try next. Pressing something that
+sends, deletes, pays or the like asks the person each time. Pressing Enter is
+not checked this way, so a chat message sent with Enter goes without asking.
+
 ## Refusals
 
 The text starts with, or contains, one of these words.
@@ -274,14 +293,20 @@ and versions between commands; `--only a,b` narrows the session to those apps;
 Exit codes: `0` done, `1` the call failed, `2` wrong usage, `3` the daemon could
 not be reached.
 
+`access` runs the person's own tools ([access.md](access.md)). `run "task"` lets
+a model on this PC do a task through `screen` and `do`: it looks for Ollama, LM
+Studio and llama.cpp, or takes `--url` and `--model` (key in
+`COMOCHI_MODEL_KEY`). An address outside this PC needs `--remote`, because what
+is on screen is sent there.
+
 Other commands: `status`, `desktop status|enable|disable|open|show|hide|close`,
 `daemon start|stop|status`, `guide`, `connect`.
 
 ## MCP
 
 `mochictl mcp` speaks MCP over standard input and output, both the stateless
-2026-07-28 revision and the older `initialize` handshake. Only the six calls
-above are tools. Each client process is its own session; `--only` narrows it.
+2026-07-28 revision and the older `initialize` handshake. The nine calls
+above are tools; with `--simple` only `screen` and `do`. Each client process is its own session; `--only` narrows it.
 
 ## Wire protocol
 
@@ -293,6 +318,6 @@ request followed by its response.
 {"id": 1, "ok": true, "content": [{"type": "text", "text": "w1 ..."}]}
 ```
 
-Besides the six calls there are `hello` (`only`, `ephemeral`), `status`
+Besides these calls there are `access` (`run`, `ask`, `set` and `to`, `save`), `hello` (`only`, `ephemeral`), `status`
 (`json`), `desktop` (`command`), `ping` and `shutdown`. The types are in
 `crates/comochi-proto`.

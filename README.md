@@ -36,6 +36,12 @@ not only click.
 - **Full input**: clicks, typing, keys, Tab navigation, the wheel anywhere,
   drags, hovering, and finger gestures (tap, hold, swipe, pinch, rotate) without
   a touch screen, and pen strokes for signatures and drawing apps.
+- **Works without any agent** too ([access tools](docs/access.md)): hear a
+  window's layout as notes, press things by letters, a grid, one switch or your
+  voice, and colour filters for the whole screen. Offline, off until you turn it
+  on.
+- **Small local models can drive it**: two tools in plain words instead of nine,
+  or `mochictl run "open notepad and type hello"` with a model on your own PC.
 - Can **keep the PC awake** while the agent works, and puts power settings back
   afterwards.
 - A tray icon to see and change what is going on.
@@ -79,6 +85,8 @@ Connect an agent by asking for the lines to run:
 mochictl connect claude
 mochictl connect codex
 mochictl connect gemini
+mochictl connect copilot  # GitHub Copilot CLI and VS Code
+mochictl connect local    # a model on this PC (Ollama, LM Studio, llama.cpp)
 mochictl connect          # JSON for other MCP clients, and the command-line way
 ```
 
@@ -130,6 +138,10 @@ w1 comochi-testapp "comochi-testapp demo" v=rzy>rzz foc=3
 | `notify` | Windows notifications, questions and progress for the person |
 | `mode` | Shows or sets how the PC is shared |
 | `awake` | Keeps the PC awake |
+
+Small models get two calls instead (`mochictl mcp --simple`): `screen`, a short
+numbered list, and `do`, in plain words such as "type hello into Name then click
+Apply". Their definitions are under 1.4 kB.
 
 The nine tool definitions are about 5 kB. Full reference: [docs/api.md](docs/api.md);
 helping people: [docs/assist.md](docs/assist.md).
@@ -185,7 +197,8 @@ to misbehave.
 ## Limits
 
 - Tried on classic Win32 controls (the included test app) and on web pages in
-  Microsoft Edge. WPF, WinUI and Electron apps are **not yet tested**.
+  Microsoft Edge. Calculator (WinUI) has been read but not driven. WPF and
+  Electron apps are **not yet tested**.
 - Drags stay inside one window. Gestures that drive the Windows shell
   (screen-edge swipes, three- and four-finger touchpad gestures, the Windows
   key) are deliberately not offered.
@@ -204,7 +217,9 @@ to misbehave.
 - Long lists often expose only their visible rows until scrolled.
 - Capture uses `PrintWindow`; some GPU-drawn windows come back blank. Minimized
   windows have no pixels, though they can still be read.
-- No agent cursor overlay and no OCR.
+- `mochictl run` has been tested with a scripted stand-in, not yet with a real
+  local model. The Copilot commands come from its documentation and have not been
+  run. What the access tools still need is in [their page](docs/access.md).
 - All agents share one daemon and one mode.
 - macOS and Linux are not implemented. The engine has no Windows code, so another
   backend is possible.

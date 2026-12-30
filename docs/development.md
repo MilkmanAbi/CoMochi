@@ -41,6 +41,9 @@ and a full separate desktop. Check those by hand after changing them.
 | Add an assist step | `comochi-core/src/assist.rs`, then `engine/assist.rs` |
 | Change how marks look | `comochi-win/src/overlay/draw.rs` |
 | Change notifications | `comochi-win/src/toast.rs` |
+| Change plain words (`do`) | `comochi-core/src/phrase.rs`, then `engine/plain.rs` |
+| Add an access tool | `comochi-core/src/access/mod.rs`, then `comochi-win/src/access/mod.rs` |
+| Change what windows sound like | `comochi-core/src/access/sound.rs` |
 | Change zoom | `comochi-win/src/magnify.rs` |
 | Change the pen | `comochi-win/src/act/pen.rs` |
 | Change what a mode does | `comochi-core/src/behaviour.rs` |
