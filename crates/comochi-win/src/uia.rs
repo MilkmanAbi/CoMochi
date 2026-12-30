@@ -66,11 +66,30 @@ struct Walk {
     truncated: bool,
 }
 
+/// A connection to the accessibility service, for the calling thread.
+pub(crate) fn automation() -> crate::Result<IUIAutomation> {
+    // The first use in a process sets the service up, and fails with
+    // "unspecified error" while another thread is in the middle of that, as the
+    // engine and the access tools may be at start-up. So it is used once here,
+    // before anyone has a connection.
+    static SET_UP: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let mut set_up = SET_UP.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: COM is initialised on every thread that reads windows.
+    unsafe {
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+        if !*set_up {
+            automation.CreateCacheRequest()?;
+            *set_up = true;
+        }
+        Ok(automation)
+    }
+}
+
 impl Walker {
     pub fn new() -> crate::Result<Self> {
         unsafe {
-            let automation: IUIAutomation =
-                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            let automation = automation()?;
             // A hung app must not hang the agent.
             if let Ok(timeouts) = automation.cast::<IUIAutomation2>() {
                 let _ = timeouts.SetConnectionTimeout(2000);

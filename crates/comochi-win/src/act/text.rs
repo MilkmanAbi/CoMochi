@@ -2,22 +2,21 @@
 //! element covers, where its lines are, and selecting it.
 
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, SAFEARRAY};
+use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{
     SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
     SafeArrayUnaccessData,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationTextRange, UIA_TextPatternId,
+    IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
+    UIA_TextPatternId,
 };
 use windows::Win32::UI::Controls::EM_GETSEL;
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_GETTEXT};
 
 thread_local! {
     static AUTOMATION: Option<IUIAutomation> =
-        // SAFETY: COM is initialised on every thread that acts.
-        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
+        crate::uia::automation().ok();
 }
 
 /// How far up to look for the document that holds an element's text.
@@ -239,8 +238,7 @@ mod tests {
         crate::init().unwrap();
         unsafe {
             SendMessageW(window, EM_SETSEL, Some(WPARAM(4)), Some(LPARAM(14)));
-            let automation: IUIAutomation =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+            let automation = crate::uia::automation().unwrap();
             let element = automation.ElementFromHandle(window).unwrap();
             assert_eq!(selected(&element).as_deref(), Some("bus leaves"));
             SendMessageW(window, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(0)));
