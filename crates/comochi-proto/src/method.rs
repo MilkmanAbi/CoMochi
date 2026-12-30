@@ -24,6 +24,8 @@ pub const STATUS: &str = "status";
 pub const DESKTOP: &str = "desktop";
 /// The person's own tools. Never offered to agents.
 pub const ACCESS: &str = "access";
+/// What is going on, answered at once even while an agent keeps the engine busy.
+pub const PULSE: &str = "pulse";
 /// The session the person's own wishes run in.
 pub const PERSON: &str = "person";
 /// Stop the daemon, releasing everything it holds.

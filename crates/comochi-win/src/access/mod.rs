@@ -32,13 +32,14 @@ use comochi_core::platform::InputRules;
 use comochi_core::present::{Overlay, Shape};
 use comochi_core::render::Line;
 use comochi_core::{Actions, Flags, Node, Rect, Role};
+use comochi_proto::Pulse;
 use hook::Keys;
 use player::Player;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::core::{implement, Ref};
 use windows::Win32::Foundation::POINT;
@@ -101,7 +102,8 @@ pub struct Access {
 impl Access {
     /// Starts the tools. With `silent` nothing is played, spoken, drawn or
     /// taken from the keyboard: replies say what would have been.
-    pub fn start(home: &Path, silent: bool, wish: Wish) -> Access {
+    /// What it is doing is noted in `pulse`.
+    pub fn start(home: &Path, silent: bool, wish: Wish, pulse: Arc<Mutex<Pulse>>) -> Access {
         let (events, inbox) = mpsc::channel();
         let on = Arc::new(AtomicBool::new(false));
         let (own, flag) = (events.clone(), Arc::clone(&on));
@@ -109,7 +111,10 @@ impl Access {
         std::thread::spawn(move || {
             let _ = crate::init();
             match Tools::new(file, silent, wish, own, flag) {
-                Ok(mut tools) => tools.run(&inbox),
+                Ok(mut tools) => {
+                    tools.pulse = pulse;
+                    tools.run(&inbox);
+                }
                 Err(e) => eprintln!("comochi: the access tools did not start: {e}"),
             }
         });
@@ -185,6 +190,10 @@ struct Dictating {
     begun: bool,
 }
 
+fn note(pulse: &Mutex<Pulse>, change: impl FnOnce(&mut Pulse)) {
+    change(&mut pulse.lock().unwrap_or_else(PoisonError::into_inner));
+}
+
 struct Tools {
     file: PathBuf,
     settings: Settings,
@@ -221,6 +230,9 @@ struct Tools {
     dictating: Option<Dictating>,
     /// Closes the microphone, and lets what was heard since go unused.
     listening: Option<Arc<AtomicBool>>,
+    /// How many threads have the microphone open.
+    microphones: Arc<AtomicUsize>,
+    pulse: Arc<Mutex<Pulse>>,
     dictations: u32,
     white: f32,
     white_at: Instant,
@@ -286,6 +298,8 @@ impl Tools {
             asking: None,
             dictating: None,
             listening: None,
+            microphones: Arc::default(),
+            pulse: Arc::default(),
             dictations: 0,
             white: 0.0,
             white_at: Instant::now(),
@@ -380,6 +394,16 @@ impl Tools {
             self.trouble = Some(problem);
         }
         self.settings.save(&self.file)
+    }
+
+    /// Says something that is also good to read: the assistant's part of a
+    /// conversation. What windows hold is only said.
+    fn tell(&mut self, text: String) {
+        note(&self.pulse, |p| {
+            p.told = p.told.wrapping_add(1);
+            p.words.clone_from(&text);
+        });
+        self.say(text);
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -862,11 +886,16 @@ impl Tools {
         self.listening = Some(Arc::clone(&stop));
         let sounds = self.play(&sound::signal(Signal::Open));
         let events = self.events.clone();
+        let (open, pulse) = (Arc::clone(&self.microphones), Arc::clone(&self.pulse));
+        open.fetch_add(1, SeqCst);
+        note(&pulse, |p| p.listening = true);
         std::thread::spawn(move || {
             let _ = crate::init();
             // Or the first thing heard is the signal to speak.
             std::thread::sleep(sounds);
             listen(&events, &stop);
+            let last = open.fetch_sub(1, SeqCst) == 1;
+            note(&pulse, |p| p.listening = !last);
         });
         Ok(())
     }
@@ -979,7 +1008,7 @@ impl Tools {
             Err(problem) => return self.say(problem),
         };
         // Said back, because it may have been misheard.
-        self.say(format!("Asking: {question}"));
+        self.tell(format!("Asking: {question}"));
         let stop = Arc::new(AtomicBool::new(false));
         let (events, theirs) = (self.events.clone(), Arc::clone(&stop));
         std::thread::spawn(move || {
@@ -1411,13 +1440,13 @@ impl Tools {
                     match answer {
                         Ok(Some(text)) => {
                             self.talk.answered();
-                            self.say(words::aloud(&text, MOST_SAID));
+                            self.tell(words::aloud(&text, MOST_SAID));
                         }
                         Ok(None) => self.signal(Signal::Close),
                         Err(problem) => {
                             self.talk.forget();
                             self.signal(Signal::Unknown);
-                            self.say(problem);
+                            self.tell(problem);
                         }
                     }
                 }
@@ -1450,6 +1479,8 @@ impl Tools {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.by_itself();
+            let thinking = self.asking.is_some();
+            note(&self.pulse, |p| p.thinking = thinking);
         }
     }
 

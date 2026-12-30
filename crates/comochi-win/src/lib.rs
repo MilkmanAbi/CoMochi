@@ -30,6 +30,7 @@
 pub mod access;
 pub mod act;
 pub mod banner;
+pub mod buddy;
 pub mod capture;
 pub mod dialog;
 pub mod focus;

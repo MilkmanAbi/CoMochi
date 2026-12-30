@@ -1,6 +1,7 @@
 //! The tray menu: what it offers, and which call each choice makes.
 
-use comochi_core::access::{colour::Filter, Command, Settings};
+use crate::buddy;
+use comochi_core::access::{colour::Filter, Assistant, Command, Settings};
 use comochi_proto::{method, Mode, Status};
 use serde_json::{json, Value};
 use windows::core::{HSTRING, PCWSTR};
@@ -25,6 +26,11 @@ pub enum Choice {
     /// One of the person's own tools.
     Tool(Command),
     ToolsOn(bool),
+    /// Shows or hides the mochi on the desktop.
+    Buddy(bool),
+    BuddyOnTop(bool),
+    BuddySize(u32),
+    Assistant(Assistant),
     OpenFolder,
     /// Install the newer version a check found.
     Update,
@@ -56,7 +62,16 @@ impl Choice {
                 json!({"set": "on", "to": if on { "on" } else { "off" }}),
             )),
             Choice::StopDaemon => Some((method::SHUTDOWN, json!({}))),
-            Choice::OpenFolder | Choice::Update | Choice::CheckUpdates | Choice::Exit => None,
+            Choice::Assistant(which) => {
+                Some((method::ACCESS, json!({"set": "assistant", "to": which})))
+            }
+            Choice::Buddy(_)
+            | Choice::BuddyOnTop(_)
+            | Choice::BuddySize(_)
+            | Choice::OpenFolder
+            | Choice::Update
+            | Choice::CheckUpdates
+            | Choice::Exit => None,
         }
     }
 }
@@ -197,6 +212,14 @@ fn fill(
     }
     // The person's tools work whether or not an agent ever comes.
     builder.submenu(menu, "Access tools", |b, menu| tools(b, menu, settings));
+    let shown = buddy::is_shown();
+    builder.item(
+        menu,
+        "Mochi on the desktop",
+        Choice::Buddy(!shown),
+        shown,
+        true,
+    );
     separator(menu);
     match newer {
         Some(version) => builder.item(
@@ -232,11 +255,86 @@ pub fn show(
     newer: Option<&str>,
     settings: &Settings,
 ) -> Option<Choice> {
+    pop_up(owner, |builder, menu| {
+        fill(builder, menu, status, newer, settings);
+    })
+}
+
+/// What the mochi on the desktop offers: the tools that need no typing, and how
+/// it looks.
+fn fill_buddy(
+    b: &mut Builder,
+    menu: HMENU,
+    stopped: bool,
+    on_top: bool,
+    width: u32,
+    settings: &Settings,
+) {
+    if stopped {
+        b.item(
+            menu,
+            "Let the agent continue",
+            Choice::Continue,
+            false,
+            true,
+        );
+        separator(menu);
+    }
+    let bindings = settings.bindings();
+    let mut tool = |text: &str, command: Command, enabled: bool| {
+        let key = bindings.iter().find(|(_, c)| *c == command);
+        let key = key.map_or(String::new(), |(k, _)| format!("\t{}", k.to_uppercase()));
+        let text = format!("{text}{key}");
+        b.item(menu, &text, Choice::Tool(command), false, enabled);
+    };
+    let chosen = settings.assistant != Assistant::None;
+    tool("Talk to the assistant", Command::Assistant, chosen);
+    tool("Say what to do", Command::Talk, true);
+    tool("Type what to do", Command::Ask, true);
+    tool("Write by speaking", Command::Dictate, true);
+    tool("Read the window aloud", Command::Read, true);
+    tool("Read what is selected", Command::Selection, true);
+    tool("Be quiet", Command::Hush, true);
+    separator(menu);
+    b.submenu(menu, "Assistant", |b, menu| {
+        for (text, which) in buddy::assistants() {
+            let now = settings.assistant == which;
+            b.item(menu, text, Choice::Assistant(which), now, true);
+        }
+    });
+    b.submenu(menu, "Size", |b, menu| {
+        for (text, size) in buddy::SIZES {
+            b.item(menu, text, Choice::BuddySize(size), size == width, true);
+        }
+    });
+    b.item(
+        menu,
+        "Always on top",
+        Choice::BuddyOnTop(!on_top),
+        on_top,
+        true,
+    );
+    b.item(menu, "Hide", Choice::Buddy(false), false, true);
+}
+
+pub fn show_buddy(
+    owner: HWND,
+    stopped: bool,
+    on_top: bool,
+    width: u32,
+    settings: &Settings,
+) -> Option<Choice> {
+    pop_up(owner, |builder, menu| {
+        fill_buddy(builder, menu, stopped, on_top, width, settings);
+    })
+}
+
+fn pop_up(owner: HWND, fill: impl FnOnce(&mut Builder, HMENU)) -> Option<Choice> {
     let menu = unsafe { CreatePopupMenu() }.ok()?;
     let mut builder = Builder {
         choices: Vec::new(),
     };
-    fill(&mut builder, menu, status, newer, settings);
+    fill(&mut builder, menu);
     let mut at = POINT::default();
     let picked = unsafe {
         let _ = GetCursorPos(&mut at);
@@ -262,6 +360,7 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, MF_BYPOSITION};
 
     fn offered(status: Option<&Status>, newer: Option<&str>) -> Vec<Choice> {
         let menu = unsafe { CreatePopupMenu() }.expect("a menu");
@@ -273,6 +372,31 @@ mod tests {
             let _ = DestroyMenu(menu);
         }
         builder.choices
+    }
+
+    #[test]
+    fn the_mochi_offers_talking_only_once_someone_answers() {
+        let offered = |stopped, settings: &Settings| {
+            let menu = unsafe { CreatePopupMenu() }.expect("a menu");
+            let mut builder = Builder {
+                choices: Vec::new(),
+            };
+            fill_buddy(&mut builder, menu, stopped, true, 120, settings);
+            // The talk entry is first, or after "continue" and a line.
+            let at = if stopped { 2 } else { 0 };
+            let state = unsafe { GetMenuState(menu, at, MF_BYPOSITION) };
+            unsafe {
+                let _ = DestroyMenu(menu);
+            }
+            (builder.choices, state & MF_GRAYED.0 != 0)
+        };
+        let mut settings = Settings::default();
+        let (choices, greyed) = offered(false, &settings);
+        assert!(greyed && !choices.contains(&Choice::Continue));
+        assert!(choices.contains(&Choice::BuddyOnTop(false)));
+        settings.assistant = Assistant::Local;
+        let (choices, greyed) = offered(true, &settings);
+        assert!(!greyed && choices.contains(&Choice::Continue));
     }
 
     #[test]

@@ -221,8 +221,14 @@ pub fn belongs_to(other: HWND, window: HWND) -> bool {
 /// The top-level window that would receive a click at a screen position.
 pub fn top_level_at(x: i32, y: i32) -> HWND {
     unsafe {
-        let hit = WindowFromPoint(POINT { x, y });
-        GetAncestor(hit, GA_ROOT)
+        let at = || GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
+        let hit = at();
+        // The mochi on the desktop is never what is meant: it steps aside.
+        if crate::buddy::make_way(hit) {
+            at()
+        } else {
+            hit
+        }
     }
 }
 

@@ -17,7 +17,7 @@ pub mod viewer;
 
 pub use message::{Content, Request, Response};
 pub use mode::Mode;
-pub use status::Status;
+pub use status::{Pulse, Status};
 
 /// How an agent should use CoMochi. Printed by `mochictl guide`.
 pub const GUIDE: &str = include_str!("guide.md");

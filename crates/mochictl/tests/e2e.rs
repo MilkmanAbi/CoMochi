@@ -1098,3 +1098,47 @@ fn the_person_s_tools_describe_a_window_and_keep_their_own_settings() {
     assert!(home.ok(&["access"]).contains("access tools: off"));
     app.assert_not_foreground("the access tools");
 }
+
+/// What the mochi on the desktop shows has to be true at that moment.
+#[test]
+fn what_is_going_on_is_told_even_while_an_agent_is_busy() {
+    let home = Home::quiet("pulse");
+    let app = Fixture::start(&home, "pulse");
+    let apps = home.ok(&["apps"]);
+    // Other tests have test apps open too.
+    let ours = apps.lines().find(|l| l.contains(&app.title)).unwrap();
+    let number = ours.trim_start_matches('w').split(' ').next().unwrap();
+    let pipe = comochi_ipc::pipe_name(&home.0).unwrap();
+    let mut client = comochi_ipc::Client::connect(&pipe, "buddy", Duration::from_secs(5)).unwrap();
+    let mut pulse = || -> comochi_proto::Pulse {
+        let asked = Instant::now();
+        let reply = client
+            .call(comochi_proto::method::PULSE, json!({}))
+            .unwrap();
+        assert!(asked.elapsed() < Duration::from_millis(500), "it waited");
+        serde_json::from_str(&reply.joined_text()).unwrap()
+    };
+    assert!(pulse().working);
+    std::thread::sleep(Duration::from_secs(3));
+    let quiet = pulse();
+    assert!(!quiet.working && !quiet.stopped && !quiet.listening && !quiet.thinking);
+    // The engine is held up by an agent that waits for something.
+    let mut busy = home
+        .command()
+        .args(["act", number, "wait text 'never there' 6"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(3200));
+    assert!(busy.try_wait().unwrap().is_none(), "still waiting");
+    assert!(pulse().working);
+    busy.wait().unwrap();
+    // The person looking around is not an agent at work, and what their tools
+    // read out of a window is not passed on.
+    std::thread::sleep(Duration::from_secs(3));
+    home.ok(&["access", "read", app.title.as_str()]);
+    let after = pulse();
+    assert!(!after.working, "{after:?}");
+    assert_eq!(after.words, "");
+}

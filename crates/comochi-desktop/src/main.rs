@@ -3,10 +3,12 @@
 //! ```text
 //! comochi-desktop                     the notification-area icon
 //! comochi-desktop viewer [--check]    the window onto the separate desktop
+//! comochi-desktop buddy --pictures <folder>   every mood of the mochi, as files
 //! ```
 
 #![windows_subsystem = "windows"]
 
+mod buddy;
 mod tray;
 mod viewer;
 
@@ -38,6 +40,7 @@ fn main() -> ExitCode {
             logging::to_file(&home, "viewer.log");
             viewer::run(home, false)
         }
+        ["buddy", "--pictures", folder] => buddy::pictures(std::path::Path::new(folder)),
         ["viewer", "--check"] => viewer::run(home, true),
         _ => Err("usage: comochi-desktop [viewer [--check]]".into()),
     };

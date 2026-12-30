@@ -75,6 +75,7 @@ file that cannot be parsed denies every app.
 |---|---|
 | `audit.jsonl` | One line per action: time, session, mode, app, step, result. No text or screen content |
 | `access.json` | The person's [access tools](access.md): keys, filters, voice, dictation, assistant |
+| `buddy.json` | The [mochi on the desktop](mochi.md): whether, where and how large |
 | `assistant\` | Where a chosen assistant runs; holds only how to reach CoMochi |
 | `power-journal.json` | Power settings changed and not yet put back |
 | `pictures\` | Screenshots saved by `mochictl look` (latest 20) |

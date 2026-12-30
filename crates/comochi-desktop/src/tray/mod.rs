@@ -4,9 +4,10 @@
 //! dialog the person has to answer.
 
 mod icon;
-mod menu;
+pub mod menu;
 mod updates;
 
+use crate::buddy;
 use comochi_ipc::{connect_or_start, Client};
 use comochi_proto::{method, viewer, Response, Status};
 use icon::Look;
@@ -193,6 +194,8 @@ fn choose(window: HWND) {
         return;
     };
     match choice {
+        Choice::Buddy(true) => buddy::show(home),
+        Choice::Buddy(false) => buddy::hide(),
         Choice::Exit => unsafe {
             let _ = DestroyWindow(window);
         },
@@ -301,6 +304,9 @@ pub fn run(home: PathBuf) -> Result<(), String> {
             look: Look::Plain,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
         }));
+        if let Some(home) = with(|s| s.home.clone()).filter(|h| buddy::wanted(h)) {
+            buddy::show(home);
+        }
         let status = with(|s| query(&s.home)).flatten();
         with(|s| s.status = status);
         paint(window, true, None);

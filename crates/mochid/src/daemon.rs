@@ -11,7 +11,7 @@ use comochi_core::platform::WindowId;
 use comochi_core::separate::SeparateDesktop;
 use comochi_core::{Backends, Engine, Setup};
 use comochi_ipc::{Connection, Listener};
-use comochi_proto::{method, paths, Request, Response};
+use comochi_proto::{method, paths, Pulse, Request, Response};
 use comochi_win::access::{Access, Wish};
 use comochi_win::{dialog, process, toast, WindowsPlatform, WindowsPower, WindowsPresenter};
 use std::collections::HashSet;
@@ -19,7 +19,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -50,6 +50,40 @@ enum Job {
     },
     /// A connection closed; these are the sessions it spoke for.
     Closed { sessions: Vec<String> },
+}
+
+/// An agent counts as at work this long after its last call.
+const STILL_WORKING: Duration = Duration::from_millis(2500);
+
+/// What is going on, for anyone to look at without waiting for the engine.
+#[derive(Clone, Default)]
+struct Signs {
+    pulse: Arc<Mutex<Pulse>>,
+    worked: Arc<Mutex<Option<Instant>>>,
+}
+
+impl Signs {
+    fn note(&self, change: impl FnOnce(&mut Pulse)) {
+        change(&mut self.pulse.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// An agent's call begins (`working`) or ends.
+    fn work(&self, working: bool) {
+        let mut worked = self.worked.lock().unwrap_or_else(PoisonError::into_inner);
+        *worked = Some(Instant::now());
+        self.note(|p| p.working = working);
+    }
+
+    fn read(&self) -> Pulse {
+        let worked = *self.worked.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pulse = self
+            .pulse
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        pulse.working |= worked.is_some_and(|t| t.elapsed() < STILL_WORKING);
+        pulse
+    }
 }
 
 /// The processes that are the caller. The desktop shell starts nearly
@@ -113,7 +147,7 @@ fn access(tools: &Access, request: &Request) -> Response {
     }
 }
 
-fn converse(mut connection: Connection, jobs: &Sender<Job>, tools: Option<&Access>) {
+fn converse(mut connection: Connection, jobs: &Sender<Job>, tools: Option<&Access>, signs: &Signs) {
     let host = host_of(connection.client_pid());
     let mut sessions = HashSet::new();
     loop {
@@ -125,6 +159,16 @@ fn converse(mut connection: Connection, jobs: &Sender<Job>, tools: Option<&Acces
                 break;
             }
         };
+        if request.method == method::PULSE {
+            let response = match serde_json::to_string(&signs.read()) {
+                Ok(pulse) => Response::ok(request.id, pulse),
+                Err(e) => Response::error(request.id, e.to_string()),
+            };
+            if connection.send(&response).is_err() {
+                break;
+            }
+            continue;
+        }
         if request.method == method::ACCESS {
             let response = match tools {
                 Some(tools) => access(tools, &request),
@@ -163,14 +207,16 @@ fn listen(
     jobs: Sender<Job>,
     open: Arc<AtomicUsize>,
     tools: Option<Arc<Access>>,
+    signs: Signs,
 ) {
     loop {
         match listener.accept() {
             Ok(connection) => {
                 let (jobs, open, tools) = (jobs.clone(), Arc::clone(&open), tools.clone());
+                let signs = signs.clone();
                 open.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
-                    converse(connection, &jobs, tools.as_deref());
+                    converse(connection, &jobs, tools.as_deref(), &signs);
                     open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -206,7 +252,19 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
     let listener =
         Listener::bind(&pipe).map_err(|e| format!("already running, or the pipe is taken: {e}"))?;
     comochi_win::init().map_err(|e| e.message())?;
-    let prompt: Prompt = Arc::new(dialog::ask);
+    let signs = Signs::default();
+    let prompt: Prompt = {
+        let signs = signs.clone();
+        let open = AtomicUsize::new(0);
+        Arc::new(move |question| {
+            open.fetch_add(1, Ordering::SeqCst);
+            signs.note(|p| p.asking = true);
+            let answer = dialog::ask(question);
+            let last = open.fetch_sub(1, Ordering::SeqCst) == 1;
+            signs.note(|p| p.asking = !last);
+            answer
+        })
+    };
     let separate: Option<Box<dyn SeparateDesktop>> = match role {
         Role::Main => Some(Box::new(Desktop::new(home.clone(), main_pipe))),
         Role::Worker => None,
@@ -232,11 +290,16 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
     let tools = (role == Role::Main).then(|| {
         // Replies then hold what a window says, so never in everyday use.
         let silent = std::env::var_os(SILENT).is_some() && toast::identity(&home).is_temporary();
-        Arc::new(Access::start(&home, silent, wish(send.clone())))
+        Arc::new(Access::start(
+            &home,
+            silent,
+            wish(send.clone()),
+            Arc::clone(&signs.pulse),
+        ))
     });
     {
-        let (open, tools) = (Arc::clone(&open), tools.clone());
-        std::thread::spawn(move || listen(listener, send, open, tools));
+        let (open, tools, signs) = (Arc::clone(&open), tools.clone(), signs.clone());
+        std::thread::spawn(move || listen(listener, send, open, tools, signs));
     }
 
     // Callers waiting for a window to change. They hold up nobody else.
@@ -268,6 +331,14 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
                     std::thread::sleep(Duration::from_millis(150));
                     return Ok(());
                 }
+                let agents = method::AGENT.contains(&request.method.as_str())
+                    || method::SIMPLE.contains(&request.method.as_str());
+                // The tray's own calls, such as setting the mode, are the
+                // person's.
+                let agents = agents && !["tray", "buddy"].contains(&request.session.as_str());
+                if agents {
+                    signs.work(true);
+                }
                 let response = catch_unwind(AssertUnwindSafe(|| {
                     // The worker's only client is the main daemon, which is in
                     // another desktop: nothing of the agent's is here.
@@ -286,6 +357,9 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
                         "internal error; see the daemon log",
                     ))
                 });
+                if agents {
+                    signs.work(false);
+                }
                 match response {
                     Ok(response) => {
                         let _ = reply.send(response);
@@ -313,6 +387,10 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
         if engine.guide_running() {
             engine.drive_guide();
         }
+        signs.note(|p| {
+            p.stopped = engine.is_stopped();
+            p.mode = Some(engine.mode());
+        });
         waiting.retain_mut(|(wait, reply)| {
             last_use = Instant::now();
             let polled = catch_unwind(AssertUnwindSafe(|| engine.poll_wait(wait)));

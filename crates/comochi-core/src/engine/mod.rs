@@ -209,6 +209,11 @@ impl Engine {
         }
     }
 
+    /// Whether the person stopped the agents and has not let them go on.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
+    }
+
     pub fn mode(&self) -> Mode {
         if self.worker {
             Mode::Separate
