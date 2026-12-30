@@ -35,6 +35,7 @@ use crate::steps::whole;
 use comochi_proto::{method, paths, Content, Mode, Request, Response};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use waiting::Waiting;
@@ -158,6 +159,8 @@ pub struct Engine {
     chosen: Option<Mode>,
     /// Set when the person pressed the stop key.
     stopped: bool,
+    /// Carrying out the person's own wish, not an agent's call.
+    person: bool,
     sessions: HashMap<String, Session>,
     windows: WindowIds,
     /// Makes version ids differ from those of an earlier run.
@@ -199,6 +202,7 @@ impl Engine {
             worker: setup.worker,
             chosen: config.ok().map(|c| c.mode),
             stopped: false,
+            person: false,
             sessions: HashMap::new(),
             windows: WindowIds::default(),
             seed,
@@ -208,6 +212,9 @@ impl Engine {
     pub fn mode(&self) -> Mode {
         if self.worker {
             Mode::Separate
+        } else if self.person {
+            // It is their screen, whatever an agent may do with it.
+            Mode::Takeover
         } else {
             self.chosen.unwrap_or_default()
         }
@@ -239,6 +246,31 @@ impl Engine {
             },
             Err(message) => Response::error(request.id, message),
         }
+    }
+
+    /// Carries out what the person asked for with their own tools: `params` as
+    /// for `do`, about the window they were in. An agent's mode, or its being
+    /// stopped, does not hold them back, and is as it was afterwards. Only the
+    /// daemon calls this; no client can.
+    pub fn wish(&mut self, params: Value, window: WindowId) -> Response {
+        let number = self
+            .platform
+            .window(window)
+            .map(|w| self.windows.number(w.id));
+        self.session(method::PERSON).current = number;
+        let stopped = std::mem::replace(&mut self.stopped, false);
+        self.person = true;
+        let response = catch_unwind(AssertUnwindSafe(|| {
+            self.handle(&Request {
+                id: 0,
+                session: method::PERSON.into(),
+                method: method::DO.into(),
+                params,
+            })
+        }));
+        self.person = false;
+        self.stopped = stopped;
+        response.unwrap_or_else(|_| Response::error(0, "Something went wrong inside CoMochi"))
     }
 
     /// A client connection closed.
@@ -299,6 +331,9 @@ impl Engine {
         if request.session.is_empty() || request.session.len() > 128 {
             return Err("a request needs a session name".into());
         }
+        if request.session == method::PERSON && !self.person {
+            return Err("denied: that session name is the person's own".into());
+        }
         let config = Config::load(&self.home.join(paths::CONFIG_FILE));
         let params = &request.params;
         // Releasing and looking at status work even if the settings are broken.
@@ -331,11 +366,6 @@ impl Engine {
             method::DO,
             method::SCREEN,
         ];
-        if self.mode() == Mode::Separate && call.session == method::PERSON {
-            return Err(
-                "CoMochi is working on its separate desktop. Choose another mode first".into(),
-            );
-        }
         if self.mode() == Mode::Separate && forwarded.contains(&method) {
             if let Some(separate) = &mut self.separate {
                 let only = self
@@ -369,6 +399,9 @@ impl Engine {
         }?;
         // The person's "what's this?" reaches the next agent to call.
         let mut reply = reply;
+        if self.person {
+            return Ok(Dispatched::Local(reply));
+        }
         if let Some(question) = self.question_for(&call, method) {
             reply.content.push(Content::text(question));
         }

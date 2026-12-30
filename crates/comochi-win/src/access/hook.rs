@@ -277,6 +277,7 @@ mod tests {
 
     #[test]
     fn presses_are_taken_with_their_releases_and_nothing_else_is() {
+        let _turn = crate::input::turn();
         let (tx, rx) = mpsc::channel();
         *EVENTS.lock().unwrap() = Some(tx);
         let (s, shift, escape) = (0x53, 0xA0, 0x1B);

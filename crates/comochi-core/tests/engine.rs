@@ -2042,3 +2042,76 @@ fn a_press_that_cannot_be_undone_asks_the_person_each_time() {
     }
     assert!(!rig.log().iter().any(|l| l.starts_with("press")));
 }
+
+#[test]
+fn a_person_s_wish_is_theirs_whatever_agents_may_do() {
+    for mode in ["takeover", "handsoff", "background", "separate"] {
+        let config = json!({"approval": "allow", "mode": mode, "lock_mode": true});
+        let mut rig = Rig::new(&format!("wish-{mode}"), config);
+        // They are in the window themselves, and have just stopped an agent.
+        rig.world.borrow_mut().foreground = FORM;
+        rig.call("mode", json!({}));
+        let r = rig
+            .engine
+            .wish(json!({"text": "fill name with Ada then click Apply"}), FORM);
+        let text = r.joined_text();
+        assert!(r.ok, "{mode}: {text}");
+        assert!(text.contains("Clicked \"Apply\"."), "{text}");
+        assert!(!text.contains("[1]"), "read out as a list: {text}");
+        assert_eq!(
+            rig.engine.mode().name(),
+            mode,
+            "the agents' mode is as before"
+        );
+    }
+}
+
+#[test]
+fn a_wish_acts_on_the_window_they_were_in_and_no_other() {
+    // Every pretend window holds the same controls, so the rules tell them apart.
+    let config = json!({"approval": "allow", "only": ["form.exe"], "mode": "takeover"});
+    let mut rig = Rig::new("wish-window", config);
+    rig.world.borrow_mut().foreground = FORM;
+    let click = json!({"action": "click", "target": "Apply"});
+    assert!(rig.engine.wish(click.clone(), FORM).ok);
+    rig.log();
+    // One that has closed, and one that is off limits: not the window in front
+    // instead, nor the last one used.
+    for window in [9999, OTHER] {
+        let r = rig.engine.wish(click.clone(), window);
+        assert!(
+            !r.ok && r.joined_text().contains("cannot use that window"),
+            "{window}"
+        );
+    }
+    assert!(rig.log().is_empty(), "something was pressed");
+}
+
+#[test]
+fn stopping_an_agent_does_not_stop_the_person() {
+    let mut rig = Rig::new("wish-stopped", allow());
+    rig.read_form();
+    rig.world.borrow_mut().stop_during_next = true;
+    rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["click 2", "click 2"]}),
+        "pressed Esc",
+    );
+    let click = json!({"action": "click", "target": "Apply"});
+    let r = rig.engine.wish(click, FORM);
+    assert!(r.ok, "{}", r.joined_text());
+    // The agent stays stopped.
+    rig.fails("act", json!({"w": 1, "steps": ["click 2"]}), "stopped");
+}
+
+#[test]
+fn no_client_can_speak_as_the_person() {
+    let mut rig = Rig::new("wish-name", allow());
+    for method in ["apps", "do", "hello", "status"] {
+        let r = rig.call_as("person", method, json!({}));
+        assert!(!r.ok && r.joined_text().contains("denied"), "{method}");
+    }
+    // A wish does not leave the door open.
+    rig.engine.wish(json!({"text": "copy"}), FORM);
+    assert!(!rig.call_as("person", "apps", json!({})).ok);
+}

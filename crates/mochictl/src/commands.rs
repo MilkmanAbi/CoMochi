@@ -167,8 +167,7 @@ pub enum Command {
     /// mouse, colour filters. Alone, lists them; `access on` turns the keys on
     ///
     /// access sounds | access read "Paint" | access set filter amber |
-    /// access set hints j | access save settings.wav "Settings" |
-    /// access ask "click save"
+    /// access set hints j | access save settings.wav "Settings"
     Access {
         /// on, off, set, save, or one of the tools
         what: Option<String>,
@@ -486,9 +485,6 @@ impl Command {
                             ("save", Some(json!(file.to_string_lossy()))),
                             ("window", nth(1)),
                         ])
-                    }
-                    Some("ask") if !rest.is_empty() => {
-                        given(vec![("ask", nth(0)), ("window", nth(1))])
                     }
                     Some(tool) => given(vec![("run", Some(json!(tool))), ("window", nth(0))]),
                 };

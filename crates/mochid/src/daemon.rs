@@ -7,12 +7,13 @@
 use crate::desktop::Desktop;
 use comochi_core::access::Command;
 use comochi_core::approval::{Prompt, ANSWER_WAIT};
+use comochi_core::platform::WindowId;
 use comochi_core::separate::SeparateDesktop;
 use comochi_core::{Backends, Engine, Setup};
 use comochi_ipc::{Connection, Listener};
 use comochi_proto::{method, paths, Request, Response};
 use comochi_win::access::{Access, Wish};
-use comochi_win::{dialog, process, WindowsPlatform, WindowsPower, WindowsPresenter};
+use comochi_win::{dialog, process, toast, WindowsPlatform, WindowsPower, WindowsPresenter};
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,12 @@ enum Job {
         host: Vec<u32>,
         reply: Sender<Response>,
     },
+    /// The person's own tools ask, from inside this process.
+    Wish {
+        params: serde_json::Value,
+        window: WindowId,
+        reply: Sender<Response>,
+    },
     /// A connection closed; these are the sessions it spoke for.
     Closed { sessions: Vec<String> },
 }
@@ -58,21 +65,13 @@ fn host_of(pid: u32) -> Vec<u32> {
 /// replies say what would have been said. For tests.
 const SILENT: &str = "COMOCHI_ACCESS_SILENT";
 
-/// Runs what the person typed through the engine, like any other caller.
+/// Runs what the person asked for through the engine, as theirs.
 fn wish(jobs: Sender<Job>) -> Wish {
-    Arc::new(move |mut params, window| {
-        if !window.trim().is_empty() {
-            params["window"] = window.into();
-        }
+    Arc::new(move |params, window| {
         let (reply, answer) = mpsc::channel();
-        let job = Job::Call {
-            request: Request {
-                id: 0,
-                session: method::PERSON.into(),
-                method: method::DO.into(),
-                params,
-            },
-            host: Vec::new(),
+        let job = Job::Wish {
+            params,
+            window: window as _,
             reply,
         };
         if jobs.send(job).is_err() {
@@ -97,9 +96,7 @@ fn wish(jobs: Sender<Job>) -> Wish {
 fn access(tools: &Access, request: &Request) -> Response {
     let text = |name: &str| request.params[name].as_str().map(str::to_string);
     let window = text("window");
-    let answer = if let Some(wish) = text("ask") {
-        Ok(tools.wish(&wish, window))
-    } else if let Some(name) = text("run") {
+    let answer = if let Some(name) = text("run") {
         Command::named(&name)
             .ok_or_else(|| format!("no command {name}; see: mochictl access"))
             .and_then(|command| tools.run(command, window))
@@ -233,7 +230,8 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
     let open = Arc::new(AtomicUsize::new(0));
     // The person is at the main desktop, not at an agent's separate one.
     let tools = (role == Role::Main).then(|| {
-        let silent = std::env::var_os(SILENT).is_some();
+        // Replies then hold what a window says, so never in everyday use.
+        let silent = std::env::var_os(SILENT).is_some() && toast::identity(&home).is_temporary();
         Arc::new(Access::start(&home, silent, wish(send.clone())))
     });
     {
@@ -295,6 +293,14 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
                     Err(wait) => waiting.push((wait, reply)),
                 }
                 watch_power(&home, &mut watching);
+            }
+            Ok(Job::Wish {
+                params,
+                window,
+                reply,
+            }) => {
+                last_use = Instant::now();
+                let _ = reply.send(engine.wish(params, window));
             }
             Ok(Job::Closed { sessions }) => {
                 for session in sessions {

@@ -221,6 +221,14 @@ impl Dwell {
         self.done = true;
     }
 
+    /// Something other than the person moved the pointer here, or uses it: wait
+    /// for them to move it.
+    pub fn settle(&mut self, at: (i32, i32)) {
+        self.at = at;
+        self.rested = Duration::ZERO;
+        self.done = true;
+    }
+
     /// Whether to click now.
     pub fn tick(&mut self, at: (i32, i32), passed: Duration) -> bool {
         let moved = (at.0 - self.at.0).abs().max((at.1 - self.at.1).abs()) > STILL;
@@ -345,6 +353,9 @@ mod tests {
             .filter(|i| dwell.tick((200 + i % 5, 0), tick))
             .count();
         assert_eq!(clicks, 1, "a trembling hand is still resting");
+        // The grid put the pointer there; so did an agent.
+        dwell.settle((900, 900));
+        assert!((0..20).all(|_| !dwell.tick((900, 900), tick)));
         dwell.tick((400, 0), tick);
         dwell.cancel();
         assert!((0..20).all(|_| !dwell.tick((400, 0), tick)));

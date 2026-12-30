@@ -1,7 +1,7 @@
 //! What goes with the pointer: lines that make it easy to find, and clicking
 //! by holding it still. On its own thread, so nothing else can make it lag.
 
-use crate::overlay;
+use crate::{input, overlay};
 use comochi_core::access::point::Dwell;
 use comochi_core::present::{Overlay, Shape};
 use comochi_core::Rect;
@@ -17,8 +17,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-    GetSystemMetrics, PeekMessageW, RegisterClassW, SetLayeredWindowAttributes, SetWindowPos,
-    HWND_TOPMOST, LWA_ALPHA, MSG, PM_REMOVE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    GetSystemMetrics, PeekMessageW, RegisterClassW, SetCursorPos, SetLayeredWindowAttributes,
+    SetWindowPos, HWND_TOPMOST, LWA_ALPHA, MSG, PM_REMOVE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -30,6 +30,8 @@ const THICK: i32 = 5;
 
 static CROSS: AtomicBool = AtomicBool::new(false);
 static DWELL: AtomicU32 = AtomicU32::new(0);
+/// The grid or another layer has the pointer.
+static HELD: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Sets what goes with the pointer; `dwell` is milliseconds, or none.
@@ -39,6 +41,18 @@ pub fn set(crosshair: bool, dwell: Option<u32>) {
     if (crosshair || dwell.is_some()) && !RUNNING.swap(true, SeqCst) {
         std::thread::spawn(run);
     }
+}
+
+/// Whether another tool is using the pointer, so that resting means nothing.
+pub fn hold(held: bool) {
+    HELD.store(held, SeqCst);
+}
+
+/// Puts the pointer somewhere for the person.
+pub fn move_to((x, y): (i32, i32)) {
+    input::we_moved();
+    let _ = unsafe { SetCursorPos(x, y) };
+    input::we_moved();
 }
 
 pub fn pointer() -> (i32, i32) {
@@ -65,9 +79,11 @@ pub fn click(right: bool, count: u32) {
         },
     };
     let inputs: Vec<INPUT> = (0..count).flat_map(|_| [event(down), event(up)]).collect();
+    input::we_moved();
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
+    input::we_moved();
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -128,6 +144,9 @@ fn run() {
     let mut dwell: Option<(u32, Dwell)> = None;
     let mut marked = false;
     let mut last = Instant::now();
+    let mut ours = (input::our_moves(), None::<Instant>);
+    // A tap on a touchpad can be too short to see any other way.
+    input::start();
     loop {
         let (cross, after) = (CROSS.load(SeqCst), DWELL.load(SeqCst));
         if !cross && after == 0 {
@@ -179,10 +198,21 @@ fn run() {
                 ));
             }
             if let Some((_, rest)) = &mut dwell {
-                if [1, 2, 4]
+                let moves = input::our_moves();
+                if moves != ours.0 {
+                    ours = (moves, Some(Instant::now()));
+                }
+                // The pointer arrives a moment after it was sent.
+                let by_us = ours
+                    .1
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(120));
+                if by_us || HELD.load(SeqCst) {
+                    rest.settle(at);
+                }
+                let pressed = [1, 2, 4]
                     .iter()
-                    .any(|b| unsafe { GetAsyncKeyState(*b) } < 0)
-                {
+                    .any(|b| unsafe { GetAsyncKeyState(*b) } < 0);
+                if pressed || input::recent_click(Duration::from_millis(60)).is_some() {
                     rest.cancel();
                 }
                 let now = rest.tick(at, passed);

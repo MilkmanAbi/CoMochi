@@ -82,6 +82,13 @@ pub struct Identity {
     temporary: bool,
 }
 
+impl Identity {
+    /// Not the person's everyday CoMochi, but a test's or a worker's.
+    pub fn is_temporary(&self) -> bool {
+        self.temporary
+    }
+}
+
 /// The identity for a data folder: the everyday one, or one of its own for
 /// any other folder (tests, the separate desktop).
 pub fn identity(home: &Path) -> Identity {

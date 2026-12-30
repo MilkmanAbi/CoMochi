@@ -318,6 +318,6 @@ request followed by its response.
 {"id": 1, "ok": true, "content": [{"type": "text", "text": "w1 ..."}]}
 ```
 
-Besides these calls there are `access` (`run`, `ask`, `set` and `to`, `save`), `hello` (`only`, `ephemeral`), `status`
+Besides these calls there are `access` (`run`, `set` and `to`, `save`), `hello` (`only`, `ephemeral`), `status`
 (`json`), `desktop` (`command`), `ping` and `shutdown`. The types are in
 `crates/comochi-proto`.

@@ -28,6 +28,19 @@ fn software(injected: bool, extra: usize) -> bool {
     injected && (extra == OURS || extra & 0xFFFF_FF00 == FROM_TOUCH)
 }
 
+/// Times CoMochi moved or clicked the pointer, for an agent or for the person.
+static OUR_MOVES: AtomicU64 = AtomicU64::new(0);
+
+/// Call before and after moving or clicking the pointer.
+pub fn we_moved() {
+    OUR_MOVES.fetch_add(1, SeqCst);
+}
+
+/// Changes whenever the pointer was moved by CoMochi.
+pub fn our_moves() -> u64 {
+    OUR_MOVES.load(SeqCst)
+}
+
 /// Physical events seen.
 static EVENTS: AtomicU64 = AtomicU64::new(0);
 /// Tick of the last physical event.
@@ -210,9 +223,57 @@ pub fn clear_stop() {
     STOP.store(false, SeqCst);
 }
 
+/// Tests that press real keys, or change what hooks do, take turns.
+#[cfg(test)]
+pub fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+
+    /// Presses a key that Windows leaves unassigned, so no program minds.
+    fn tap(mark: usize) {
+        for flags in [Default::default(), KEYEVENTF_KEYUP] {
+            let key = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0xE8),
+                        dwFlags: flags,
+                        dwExtraInfo: mark,
+                        ..Default::default()
+                    },
+                },
+            };
+            unsafe { SendInput(&[key], std::mem::size_of::<INPUT>() as i32) };
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    #[test]
+    fn the_running_hook_counts_the_person_and_not_comochi() {
+        let _turn = turn();
+        if !start() {
+            eprintln!("skipped: no hooks here");
+            return;
+        }
+        let before = events();
+        tap(0);
+        assert!(events() >= before + 2, "an on-screen keyboard's key");
+        // The real person may type meanwhile, so one quiet try is enough.
+        let quiet = (0..20).any(|_| {
+            let before = events();
+            tap(OURS);
+            events() == before
+        });
+        assert!(quiet, "CoMochi's own keys were counted as the person's");
+    }
 
     #[test]
     fn an_on_screen_keyboard_is_the_person_and_comochi_is_not() {

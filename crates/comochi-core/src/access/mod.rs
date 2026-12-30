@@ -60,18 +60,10 @@ pub const COMMANDS: [(Command, char, &str); 24] = [
         "where am I: the window and the control in use",
     ),
     (Command::Read, 'r', "read the window aloud"),
-    (
-        Command::Sounds,
-        's',
-        "hear the window's layout as notes, left to right",
-    ),
+    (Command::Sounds, 's', "hear the window's layout as notes"),
     (Command::Pointer, 'p', "say what is under the pointer"),
     (Command::Ocr, 'o', "read text in pictures"),
-    (
-        Command::Hints,
-        'h',
-        "put letters on every control, then type them to press it",
-    ),
+    (Command::Hints, 'h', "press a control by typing its letters"),
     (Command::Grid, 'g', "move the pointer with a grid"),
     (Command::Scan, 'x', "step through controls with one switch"),
     (Command::Ask, 'a', "type what you want done"),
@@ -131,6 +123,15 @@ impl Command {
         let word = word.trim().to_ascii_lowercase().replace(['-', ' '], "_");
         serde_json::from_value(serde_json::Value::String(word)).ok()
     }
+}
+
+/// The parts of the tools that can fail by themselves: a shortcut taken by
+/// another program, a screen filter that is already there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Keys,
+    Focus,
+    Colours,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -211,6 +212,42 @@ impl Settings {
             .map_err(|e| format!("cannot write {}: {e}", path.display()))
     }
 
+    /// Whether a change from `before` is for nothing if `part` does not work.
+    /// Trouble with any other part is no reason to refuse the change.
+    pub fn needs(&self, before: &Settings, part: Part) -> bool {
+        let changed = |f: fn(&Settings) -> bool| f(self) && !f(before);
+        match part {
+            Part::Keys => {
+                changed(|s| s.on) || self.leader != before.leader || self.switch != before.switch
+            }
+            Part::Focus => {
+                changed(|s| s.speak_focus)
+                    || changed(|s| s.sound_focus)
+                    || changed(|s| s.ring_focus)
+            }
+            Part::Colours => {
+                self.filter != before.filter
+                    || self.strength != before.strength
+                    || changed(|s| s.deep_blacks)
+            }
+        }
+    }
+
+    /// The keys, to be read on screen.
+    pub fn list(&self) -> String {
+        let mut lines: Vec<String> = self
+            .bindings()
+            .iter()
+            .map(|(key, command)| {
+                let about = command.about();
+                let about = about.strip_suffix(", on or off").unwrap_or(about);
+                format!("{}   {about}", key.to_uppercase())
+            })
+            .collect();
+        lines.push("Esc   leave".into());
+        lines.join("\n")
+    }
+
     /// The key for each command, the person's choices first.
     pub fn bindings(&self) -> Vec<(char, Command)> {
         let mut found: Vec<(char, Command)> = self
@@ -259,6 +296,28 @@ mod tests {
         assert!(b.contains(&('w', Command::Hints)));
         assert!(!b.iter().any(|(_, c)| *c == Command::Where));
         assert_eq!(b.iter().filter(|(k, _)| *k == 'w').count(), 1);
+    }
+
+    #[test]
+    fn trouble_in_one_part_does_not_refuse_the_others() {
+        let before = Settings {
+            filter: colour::Filter::Amber,
+            ..Default::default()
+        };
+        let with = |f: fn(&mut Settings)| {
+            let mut s = before.clone();
+            f(&mut s);
+            s
+        };
+        // Another program colours the screen: the keys still turn on.
+        let on = with(|s| s.on = true);
+        assert!(!on.needs(&before, Part::Colours) && on.needs(&before, Part::Keys));
+        let speak = with(|s| s.speak_focus = true);
+        assert!(!speak.needs(&before, Part::Colours) && speak.needs(&before, Part::Focus));
+        let sepia = with(|s| s.filter = colour::Filter::Sepia);
+        assert!(sepia.needs(&before, Part::Colours) && !sepia.needs(&before, Part::Keys));
+        // Turning something off never fails.
+        assert!(!before.needs(&on, Part::Keys));
     }
 
     #[test]

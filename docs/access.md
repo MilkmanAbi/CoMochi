@@ -76,8 +76,9 @@ right: "save", "click Save", "press square root", "scroll down", "open notepad",
 "type see you at five into Message", "where am I". For long dictation use
 Windows' own voice typing (Win+H).
 
-Typed and spoken wishes run through the same engine as an agent's: the same
-rules, modes and limits. Pressing something that sends, deletes or pays asks
+Wishes act on the window you were in, and no other. They run through the same
+engine as an agent's calls, with the same apps off limits, but as yours: an
+agent's mode, or your having stopped it, does not hold you back. Pressing something that sends, deletes or pays asks
 first.
 
 ## Colours
@@ -107,8 +108,7 @@ reaches them. An agent that can run any command on your account could, like
 anything else of yours.
 
 `mochictl access read "Paint"` runs one tool, on a window you name if you like,
-even while the keys are off. `mochictl access ask "click Save"` does what `A`
-does, for connecting other programs.
+even while the keys are off.
 
 ## With a screen reader
 

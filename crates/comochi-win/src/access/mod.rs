@@ -25,14 +25,14 @@ use comochi_core::access::hear::{Heard, Vocabulary};
 use comochi_core::access::keys::{Key, Layer, Meaning};
 use comochi_core::access::point::{self, Grid, Scan, Scanned};
 use comochi_core::access::sound::{self, Signal};
-use comochi_core::access::{colour, words, Command, Settings, FILE};
+use comochi_core::access::{colour, words, Command, Part, Settings, FILE};
 use comochi_core::platform::InputRules;
 use comochi_core::present::{Overlay, Shape};
 use comochi_core::render::Line;
 use comochi_core::{Actions, Flags, Node, Rect, Role};
 use hook::Keys;
 use player::Player;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -44,7 +44,6 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationElement, IUIAutomationFocusChangedEventHandler,
     IUIAutomationFocusChangedEventHandler_Impl,
 };
-use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
 
 /// Focus often lands somewhere for a moment on its way elsewhere.
 const FOCUS_SETTLES: Duration = Duration::from_millis(40);
@@ -55,9 +54,9 @@ const CHEAT_SHEET: Duration = Duration::from_millis(1200);
 /// The most said at once, in characters: about two minutes.
 const MOST_SAID: usize = 2400;
 
-/// Carries out a wish (what the `do` call takes) in the window with this title,
-/// and says how it went.
-pub type Wish = Arc<dyn Fn(Value, String) -> String + Send + Sync>;
+/// Carries out a wish (what the `do` call takes) in a window, by its handle, and
+/// says how it went.
+pub type Wish = Arc<dyn Fn(Value, isize) -> String + Send + Sync>;
 
 enum Event {
     Key(Key),
@@ -72,15 +71,14 @@ enum Event {
     Save(PathBuf, Option<String>, Sender<Result<String, String>>),
     /// What came of a wish.
     Said(String),
-    /// A spoken sentence, if one was understood, about the window with this title.
-    Spoken(Result<Option<Heard>, String>, String),
+    /// A sentence spoken or typed, if it was understood, and the window they were
+    /// in.
+    Wished(Result<Option<Heard>, String>, isize),
 }
 
 /// The way in for the rest of the daemon.
 pub struct Access {
     events: Sender<Event>,
-    wish: Wish,
-    silent: bool,
     on: Arc<AtomicBool>,
 }
 
@@ -90,21 +88,16 @@ impl Access {
     pub fn start(home: &Path, silent: bool, wish: Wish) -> Access {
         let (events, inbox) = mpsc::channel();
         let on = Arc::new(AtomicBool::new(false));
-        let (own, flag, wishes) = (events.clone(), Arc::clone(&on), Arc::clone(&wish));
+        let (own, flag) = (events.clone(), Arc::clone(&on));
         let file = home.join(FILE);
         std::thread::spawn(move || {
             let _ = crate::init();
-            match Tools::new(file, silent, wishes, own, flag) {
+            match Tools::new(file, silent, wish, own, flag) {
                 Ok(mut tools) => tools.run(&inbox),
                 Err(e) => eprintln!("comochi: the access tools did not start: {e}"),
             }
         });
-        Access {
-            events,
-            wish,
-            silent,
-            on,
-        }
+        Access { events, on }
     }
 
     /// Whether the person has the tools on, so the daemon must stay.
@@ -121,16 +114,6 @@ impl Access {
         self.events.send(event(tx)).map_err(|_| gone())?;
         rx.recv_timeout(Duration::from_secs(20))
             .unwrap_or_else(|_| Err(gone()))
-    }
-
-    /// Carries out a sentence, and says the outcome as well as returning it.
-    pub fn wish(&self, text: &str, window: Option<String>) -> String {
-        let title = window.unwrap_or_else(|| describe_window().1);
-        let said = (self.wish)(json!({ "text": text }), title);
-        if !self.silent {
-            let _ = self.events.send(Event::Said(said.clone()));
-        }
-        said
     }
 
     pub fn run(&self, command: Command, window: Option<String>) -> Result<String, String> {
@@ -198,6 +181,8 @@ struct Tools {
     /// To be said when the sound before it has ended.
     later: Option<(Instant, String)>,
     last_said: String,
+    /// A part that is on but could not start.
+    trouble: Option<String>,
     white: f32,
     white_at: Instant,
 }
@@ -257,30 +242,38 @@ impl Tools {
             focused: None,
             later: None,
             last_said: String::new(),
+            trouble: None,
             white: 0.0,
             white_at: Instant::now(),
         };
-        if let Err(e) = tools.apply() {
-            eprintln!("comochi: access tools: {e}");
+        for (_, problem) in tools.apply() {
+            eprintln!("comochi: access tools: {problem}");
+            tools.trouble = Some(problem);
         }
         Ok(tools)
     }
 
-    /// Makes what runs match the settings.
-    fn apply(&mut self) -> Result<(), String> {
+    /// Makes what runs match the settings. Returns what did not work.
+    fn apply(&mut self) -> Vec<(Part, String)> {
         let on = self.settings.on;
         self.on.store(on, SeqCst);
+        let mut trouble = Vec::new();
         if self.silent {
-            return Ok(());
-        }
-        let mut result = Ok(());
-        if on && self.keys.is_none() {
-            self.keys = Some(Keys::start(self.events.clone())?);
+            return trouble;
         }
         if on {
-            if let Some(keys) = &self.keys {
-                result =
-                    keys.shortcuts(Some(&self.settings.leader), self.settings.switch.as_deref());
+            let settings = &self.settings;
+            let keys = match self.keys.take() {
+                Some(keys) => Ok(keys),
+                None => Keys::start(self.events.clone()),
+            };
+            match keys {
+                Ok(keys) => {
+                    let set = keys.shortcuts(Some(&settings.leader), settings.switch.as_deref());
+                    trouble.extend(set.err().map(|e| (Part::Keys, e)));
+                    self.keys = Some(keys);
+                }
+                Err(e) => trouble.push((Part::Keys, e)),
             }
         } else {
             self.keys = None;
@@ -290,11 +283,10 @@ impl Tools {
         if watch && self.watch.is_none() {
             let handler: IUIAutomationFocusChangedEventHandler =
                 FocusWatch(self.events.clone()).into();
-            let added = self.walker.watch_focus(&handler).map_err(|e| e.message());
-            if added.is_ok() {
-                self.watch = Some(handler);
+            match self.walker.watch_focus(&handler) {
+                Ok(()) => self.watch = Some(handler),
+                Err(e) => trouble.push((Part::Focus, e.message())),
             }
-            result = result.and(added);
         } else if !watch {
             if let Some(handler) = self.watch.take() {
                 self.walker.unwatch_focus(&handler);
@@ -306,9 +298,9 @@ impl Tools {
         if let Some(voice) = &self.voice {
             voice.speed(self.settings.speed);
         }
-        result = result.and(self.tint());
+        trouble.extend(self.tint().err().map(|e| (Part::Colours, e)));
         self.draw();
-        result
+        trouble
     }
 
     fn tint(&mut self) -> Result<(), String> {
@@ -323,14 +315,24 @@ impl Tools {
         magnify::person_filter(effect)
     }
 
+    /// Changes a setting and keeps it. Undone if what it is for does not work;
+    /// trouble elsewhere is only told, once.
     fn change(&mut self, body: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let before = self.settings.clone();
         body(&mut self.settings);
-        if let Err(e) = self.apply() {
-            // Never leave a setting on that does not work.
+        let trouble = self.apply();
+        let needed = trouble
+            .iter()
+            .find(|(part, _)| self.settings.needs(&before, *part));
+        if let Some((_, problem)) = needed {
+            let problem = problem.clone();
             self.settings = before;
-            let _ = self.apply();
-            return Err(e);
+            self.apply();
+            return Err(problem);
+        }
+        for (_, problem) in trouble {
+            eprintln!("comochi: access tools: {problem}");
+            self.trouble = Some(problem);
         }
         self.settings.save(&self.file)
     }
@@ -394,12 +396,6 @@ impl Tools {
         }
         match &self.layer {
             Layer::Command if self.sheet => {
-                let lines: Vec<String> = self
-                    .settings
-                    .bindings()
-                    .iter()
-                    .map(|(key, command)| format!("{key}   {}", command.about()))
-                    .collect();
                 let (_, _, area) = describe_window();
                 shapes.push(Shape::Caption {
                     near: Rect {
@@ -408,7 +404,7 @@ impl Tools {
                         w: 1,
                         h: 1,
                     },
-                    text: format!("{}\nEsc   leave", lines.join("\n")),
+                    text: self.settings.list(),
                 });
             }
             Layer::Hints { labels, typed } => {
@@ -460,6 +456,7 @@ impl Tools {
         if let Some(keys) = &self.keys {
             keys.capture(self.layer != Layer::Off);
         }
+        follow::hold(self.layer != Layer::Off);
         self.draw();
     }
 
@@ -617,7 +614,10 @@ impl Tools {
                     title
                 };
                 let text = match focus {
-                    Some(n) if n.role != Role::Window && !n.rect.is_empty() => {
+                    Some(n)
+                        if !matches!(n.role, Role::Window | Role::Dialog | Role::Pane)
+                            && !n.rect.is_empty() =>
+                    {
                         format!(
                             "{title}. {}, {}.",
                             words::control(&n),
@@ -702,17 +702,17 @@ impl Tools {
             }
             Command::Scan => self.start_scan(named)?,
             Command::Ask => {
-                let (events, wish) = (self.events.clone(), Arc::clone(&self.wish));
-                let (before, title, _) = describe_window();
                 if self.silent {
                     return Err("There is nobody to ask.".into());
                 }
+                let (window, words) = self.vocabulary(named)?;
+                let events = self.events.clone();
                 std::thread::spawn(move || {
                     let _ = crate::init();
                     let answer = ask::ask();
-                    crate::focus::bring_forward(win::handle(before as _));
+                    crate::focus::bring_forward(win::handle(window as _));
                     if let Some(text) = answer {
-                        let _ = events.send(Event::Said(wish(json!({ "text": text }), title)));
+                        let _ = events.send(Event::Wished(Ok(words.understand(&text)), window));
                     }
                 });
             }
@@ -720,10 +720,7 @@ impl Tools {
                 if self.silent {
                     return Err("There is nobody to listen to.".into());
                 }
-                let (window, title, _) = self.window(named)?;
-                // A window that cannot be read still leaves the fixed phrases.
-                let lines = self.read(window).map(|(_, l)| l).unwrap_or_default();
-                let words = Vocabulary::of(&lines);
+                let (window, words) = self.vocabulary(named)?;
                 self.hush();
                 let sounds = self.play(&sound::signal(Signal::Open));
                 let events = self.events.clone();
@@ -733,7 +730,7 @@ impl Tools {
                     std::thread::sleep(sounds);
                     let heard = listen::listen(&listen::From::Microphone, &words, LISTENS)
                         .map(|said| said.and_then(|s| words.understand(&s)));
-                    let _ = events.send(Event::Spoken(heard, title));
+                    let _ = events.send(Event::Wished(heard, window));
                 });
             }
             Command::SpeakFocus => {
@@ -780,6 +777,14 @@ impl Tools {
         Ok(())
     }
 
+    /// What can be said about a window now, typed or aloud.
+    fn vocabulary(&self, named: Option<&str>) -> Result<(isize, Vocabulary), String> {
+        let (window, ..) = self.window(named)?;
+        // A window that cannot be read still leaves the fixed phrases.
+        let lines = self.read(window).map(|(_, l)| l).unwrap_or_default();
+        Ok((window, Vocabulary::of(&lines)))
+    }
+
     fn start_scan(&mut self, named: Option<&str>) -> Result<(), String> {
         let count = self.find_targets(named)?;
         if count == 0 {
@@ -803,7 +808,7 @@ impl Tools {
     fn move_pointer(&mut self) {
         if let Some(grid) = &self.grid {
             let (x, y) = grid.centre();
-            let _ = unsafe { SetCursorPos(x, y) };
+            follow::move_to((x, y));
         }
         self.draw();
     }
@@ -1032,7 +1037,9 @@ impl Tools {
                 })?;
             }
         }
-        Ok(format!("{name}: {}", value.trim()))
+        let trouble = self.trouble.take();
+        let but = trouble.map_or(String::new(), |t| format!("\nnot everything works: {t}"));
+        Ok(format!("{name}: {}{but}", value.trim()))
     }
 
     fn save(&self, file: &Path, named: Option<&str>) -> Result<String, String> {
@@ -1140,13 +1147,13 @@ impl Tools {
                     let _ = reply.send(Ok(self.status()));
                 }
                 Ok(Event::Said(text)) => self.say(text),
-                Ok(Event::Spoken(heard, title)) => match heard {
+                Ok(Event::Wished(heard, window)) => match heard {
                     Ok(Some(Heard::Command(command))) => self.obey(command),
                     Ok(Some(Heard::Do(what))) => {
                         self.signal(Signal::Pressed);
                         let (events, wish) = (self.events.clone(), Arc::clone(&self.wish));
                         std::thread::spawn(move || {
-                            let _ = events.send(Event::Said(wish(what, title)));
+                            let _ = events.send(Event::Said(wish(what, window)));
                         });
                     }
                     Ok(None) => {
@@ -1212,11 +1219,70 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::OURS;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY,
+    };
+
+    /// A key Windows leaves unassigned.
+    const UNUSED: u16 = 0xE8;
+
+    fn send(mark: usize, up: bool) {
+        let key = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(UNUSED),
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        Default::default()
+                    },
+                    dwExtraInfo: mark,
+                    ..Default::default()
+                },
+            },
+        };
+        unsafe { SendInput(&[key], std::mem::size_of::<INPUT>() as i32) };
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    /// Presses the key; whether other programs saw it, and whether the layer did.
+    fn press(mark: usize, inbox: &Receiver<Event>) -> (bool, bool) {
+        let _ = inbox.try_iter().count();
+        send(mark, false);
+        let seen = unsafe { GetAsyncKeyState(i32::from(UNUSED)) } < 0;
+        send(mark, true);
+        let told = inbox
+            .try_iter()
+            .any(|e| matches!(e, Event::Key(Key::Other)));
+        (seen, told)
+    }
+
+    /// The real hook, for a fraction of a second.
+    fn keys_are_taken_only_while_captured(keys: &Keys, inbox: &Receiver<Event>) {
+        assert_eq!(press(0, inbox), (true, false), "before");
+        keys.capture(true);
+        std::thread::sleep(Duration::from_millis(60));
+        let during = press(0, inbox);
+        let ours = press(OURS, inbox);
+        keys.capture(false);
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(
+            during,
+            (false, true),
+            "an on-screen keyboard's key is taken"
+        );
+        assert_eq!(ours, (true, false), "CoMochi's own keys pass");
+        assert_eq!(press(0, inbox), (true, false), "after");
+    }
 
     #[test]
     fn the_live_parts_start_and_stop() {
         let _ = crate::init();
-        let (events, _inbox) = mpsc::channel();
+        let _turn = crate::input::turn();
+        let (events, inbox) = mpsc::channel();
         // Keys nobody has: F23 and F24 are on no ordinary keyboard.
         let keys = Keys::start(events.clone()).unwrap();
         let (leader, switch) = ("ctrl+alt+shift+f23", "ctrl+alt+shift+f24");
@@ -1224,6 +1290,8 @@ mod tests {
         // Setting them again replaces them, rather than finding them taken.
         keys.shortcuts(Some(leader), None).unwrap();
         assert!(keys.shortcuts(Some("not a key"), None).is_err());
+
+        keys_are_taken_only_while_captured(&keys, &inbox);
 
         let walker = Walker::new().unwrap();
         let handler: IUIAutomationFocusChangedEventHandler = FocusWatch(events).into();

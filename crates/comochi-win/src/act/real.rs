@@ -67,7 +67,14 @@ pub fn ensure_front(window: HWND) -> Result<(), Refusal> {
 }
 
 fn send(inputs: &[INPUT]) -> Result<(), Refusal> {
+    let pointer = inputs.iter().any(|i| i.r#type == INPUT_MOUSE);
+    if pointer {
+        crate::input::we_moved();
+    }
     let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+    if pointer {
+        crate::input::we_moved();
+    }
     if sent as usize == inputs.len() {
         Ok(())
     } else {

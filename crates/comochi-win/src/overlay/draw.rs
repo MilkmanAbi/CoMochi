@@ -231,6 +231,13 @@ impl Paint {
     }
 }
 
+/// Where to start something so that it stays on screen; at the edge if it is too
+/// large for that.
+fn within(at: f32, size: f32, start: i32, room: i32) -> f32 {
+    let last = (start + room) as f32 - size - 4.0;
+    at.min(last).max(start as f32 + 4.0)
+}
+
 /// How big the resting mark is.
 const REST: f32 = 22.0;
 
@@ -323,6 +330,28 @@ impl Painter {
                 round,
             })
         }
+    }
+
+    /// Text for a card, wider and then smaller until it fits in `room`: large
+    /// text is a help only while all of it can be seen.
+    fn fitted(
+        &self,
+        text: &str,
+        size: f32,
+        width: f32,
+        room: (f32, f32),
+    ) -> Result<IDWriteTextLayout> {
+        let mut layout = self.text(text, size, false, width)?;
+        for (size, width) in [(size, room.0.min(width * 1.6))]
+            .into_iter()
+            .chain((1..20).map(|i| (size * 0.9f32.powi(i), room.0.min(width * 1.6))))
+        {
+            if Self::size_of(&layout).1 <= room.1 {
+                break;
+            }
+            layout = self.text(text, size, false, width)?;
+        }
+        Ok(layout)
     }
 
     fn text(&self, text: &str, size: f32, bold: bool, width: f32) -> Result<IDWriteTextLayout> {
@@ -505,8 +534,12 @@ impl Painter {
             let max = (560.0 * scale * text_scale)
                 .max(over.w as f32 - pad * 2.0)
                 .min(work.w as f32 - pad * 4.0);
+            let room = (
+                work.w as f32 - pad * 4.0,
+                work.h as f32 - pad * 4.0 - 30.0 * scale * text_scale.sqrt(),
+            );
             let (Ok(layout), Ok(header)) = (
-                self.text(text, size, false, max),
+                self.fitted(text, size, max, room),
                 self.text(
                     "CoMochi \u{00B7} in plain words",
                     12.0 * scale * text_scale.sqrt(),
@@ -522,10 +555,8 @@ impl Painter {
                 (tw + pad * 2.0).max(over.w as f32),
                 (th + hh + pad * 2.0 + 2.0 * scale).max(over.h as f32),
             );
-            let x =
-                (over.x as f32).clamp(work.x as f32 + 4.0, (work.x + work.w) as f32 - card.0 - 4.0);
-            let y =
-                (over.y as f32).clamp(work.y as f32 + 4.0, (work.y + work.h) as f32 - card.1 - 4.0);
+            let x = within(over.x as f32, card.0, work.x, work.w);
+            let y = within(over.y as f32, card.1, work.y, work.h);
             paints.push(Paint::Card {
                 at: (x, y),
                 size: card,
@@ -542,8 +573,12 @@ impl Painter {
             let size = 22.0 * scale * text_scale;
             let pad = 14.0 * scale;
             let max = (520.0 * scale * text_scale).min(work.w as f32 - pad * 4.0);
+            let room = (
+                work.w as f32 - pad * 4.0,
+                work.h as f32 - pad * 4.0 - 30.0 * scale * text_scale.sqrt(),
+            );
             let (Ok(layout), Ok(header)) = (
-                self.text(text, size, false, max),
+                self.fitted(text, size, max, room),
                 self.text("CoMochi", 12.0 * scale * text_scale.sqrt(), true, max),
             ) else {
                 continue;
@@ -586,10 +621,8 @@ impl Painter {
                 (n.x as f32, y)
             };
             // Always fully on screen.
-            let x =
-                at.0.clamp(work.x as f32 + 4.0, (work.x + work.w) as f32 - card.0 - 4.0);
-            let y =
-                at.1.clamp(work.y as f32 + 4.0, (work.y + work.h) as f32 - card.1 - 4.0);
+            let x = within(at.0, card.0, work.x, work.w);
+            let y = within(at.1, card.1, work.y, work.h);
             paints.push(Paint::Card {
                 at: (x, y),
                 size: card,
@@ -885,13 +918,13 @@ mod tests {
     }
 
     /// The marks painted into memory, as RGBA.
-    fn painted(shapes: &[Shape]) -> (Rect, Vec<u8>) {
+    fn painted(shapes: &[Shape], text_scale: f32) -> (Rect, Vec<u8>) {
         use windows::Win32::Graphics::Gdi::{
             CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
             BITMAPINFOHEADER, DIB_RGB_COLORS,
         };
         let painter = Painter::new().unwrap();
-        let (area, paints) = painter.plan(shapes, 1.0).unwrap();
+        let (area, paints) = painter.plan(shapes, text_scale).unwrap();
         unsafe {
             let dc = CreateCompatibleDC(None);
             let info = BITMAPINFO {
@@ -924,6 +957,49 @@ mod tests {
     }
 
     #[test]
+    fn the_list_of_keys_fits_on_the_screen() {
+        let screen = monitor_bounds(Rect {
+            x: 10,
+            y: 10,
+            w: 1,
+            h: 1,
+        });
+        let list = Shape::Caption {
+            near: Rect {
+                x: screen.w / 4,
+                y: screen.y,
+                w: 1,
+                h: 1,
+            },
+            text: comochi_core::access::Settings::default().list(),
+        };
+        // Windows allows text up to 2.25 times its usual size.
+        for text_scale in [1.0, 1.5, 2.25] {
+            let (area, rgba) = painted(std::slice::from_ref(&list), text_scale);
+            let bottom = area.y + area.h <= screen.y + screen.h;
+            assert!(
+                area.y >= screen.y - 8 && bottom && area.w <= screen.w,
+                "{text_scale}: {area:?} on {screen:?}"
+            );
+            if let Some(file) = std::env::var_os("COMOCHI_PICTURE_KEYS") {
+                let (w, h) = (area.w as u32, area.h as u32);
+                image::save_buffer(file, &rgba, w, h, image::ExtendedColorType::Rgba8).unwrap();
+            }
+        }
+        // Something no screen has room for is cut, not a crash.
+        let book = Shape::Caption {
+            near: Rect {
+                x: 10,
+                y: 10,
+                w: 1,
+                h: 1,
+            },
+            text: "word ".repeat(20_000),
+        };
+        painted(&[book], 2.25);
+    }
+
+    #[test]
     fn letters_grid_and_resting_mark_are_drawn_where_they_belong() {
         let r = |x, y, w, h| Rect { x, y, w, h };
         let shapes = [
@@ -942,7 +1018,7 @@ mod tests {
                 progress: 0.4,
             },
         ];
-        let (area, rgba) = painted(&shapes);
+        let (area, rgba) = painted(&shapes, 1.0);
         let alpha = |x: i32, y: i32| rgba[(((y - area.y) * area.w + x - area.x) * 4 + 3) as usize];
         assert!(alpha(500, 500) > 0 && alpha(240, 220) > 0);
         assert_eq!(alpha(450, 250), 0, "the control under a ring stays clear");

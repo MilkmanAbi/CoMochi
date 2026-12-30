@@ -1071,15 +1071,9 @@ fn the_person_s_tools_describe_a_window_and_keep_their_own_settings() {
         "written over"
     );
 
-    // A wish goes through the same engine as an agent's calls.
-    let said = home.ok(&[
-        "access",
-        "ask",
-        "type Ada into Name then click Apply",
-        title,
-    ]);
-    app.expect("apply:Ada");
-    assert!(!said.contains("Next:") && !said.contains("[1]"), "{said}");
+    // The person's session cannot be claimed from outside.
+    let (code, text) = home.run(&["--session", "person", "apps"]);
+    assert!(code != 0 && text.contains("denied"), "{text}");
 
     home.ok(&["access", "set", "filter", "less-blue"]);
     home.ok(&["access", "set", "hints", "j"]);

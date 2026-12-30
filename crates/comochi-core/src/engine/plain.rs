@@ -132,6 +132,10 @@ impl Engine {
         let front = self.platform.foreground();
         let of = |id: Option<WindowId>| list.iter().find(|w| Some(w.id) == id).cloned();
         let last = current.and_then(|n| self.windows.by_number.get(&n).copied());
+        // Never another window than the one they were in.
+        if self.person {
+            return of(last).ok_or_else(|| "CoMochi cannot use that window".to_string());
+        }
         of(last)
             .or_else(|| of(Some(front)))
             .or_else(|| match list.as_slice() {
@@ -327,7 +331,7 @@ impl Engine {
             }
         }
         // Someone listening wants what happened, not the window read out.
-        if call.session == comochi_proto::method::PERSON {
+        if self.person {
             return Ok(Reply::text(done.join(". ")));
         }
         // What is there now, so the next choice needs no other call.
