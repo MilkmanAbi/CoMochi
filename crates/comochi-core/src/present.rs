@@ -22,6 +22,12 @@ pub enum Shape {
     Caption { near: Rect, text: String },
     /// Plain words laid over something hard to understand, such as an error.
     Explain { over: Rect, text: String },
+    /// A letter or two on a control.
+    Tag { near: Rect, text: String },
+    /// An area in nine parts, each with its key.
+    Grid { area: Rect },
+    /// The pointer resting: how far along, from 0 to 1.
+    Rest { at: Point, progress: f32 },
 }
 
 /// A shape, and the window it belongs to: it moves with that window and hides

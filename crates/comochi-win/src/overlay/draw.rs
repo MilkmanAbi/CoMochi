@@ -5,6 +5,7 @@
 //! and the person's size setting. Meaning never rests on colour alone: every
 //! mark has a shape, and captions say what to do.
 
+use comochi_core::access::point::{Grid, GRID_KEYS};
 use comochi_core::present::Shape;
 use comochi_core::Rect;
 use windows::core::{w, Result};
@@ -15,10 +16,10 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, ID2D1StrokeStyle,
-    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LINE_JOIN_ROUND,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED,
@@ -126,7 +127,7 @@ pub fn monitor_of(rect: Rect) -> (Rect, f32) {
     }
 }
 
-fn monitor_bounds(rect: Rect) -> Rect {
+pub fn monitor_bounds(rect: Rect) -> Rect {
     let r = RECT {
         left: rect.x,
         top: rect.y,
@@ -173,6 +174,22 @@ enum Paint {
         header: IDWriteTextLayout,
         scale: f32,
     },
+    Tag {
+        at: (f32, f32),
+        size: (f32, f32),
+        layout: IDWriteTextLayout,
+        scale: f32,
+    },
+    Grid {
+        area: Rect,
+        keys: Vec<((f32, f32), IDWriteTextLayout)>,
+        scale: f32,
+    },
+    Rest {
+        at: (f32, f32),
+        progress: f32,
+        scale: f32,
+    },
 }
 
 impl Paint {
@@ -196,12 +213,26 @@ impl Paint {
             }
             Paint::Arrow { tip, tail, scale } => around(tip.0, tip.1, tail.0, tail.1, 30.0 * scale),
             Paint::Dim { monitor, .. } => *monitor,
-            Paint::Card {
+            Paint::Grid { area, scale, .. } => around(
+                area.x as f32,
+                area.y as f32,
+                (area.x + area.w) as f32,
+                (area.y + area.h) as f32,
+                4.0 * scale,
+            ),
+            Paint::Rest { at, scale, .. } => around(at.0, at.1, at.0, at.1, (REST + 6.0) * scale),
+            Paint::Tag {
+                at, size, scale, ..
+            }
+            | Paint::Card {
                 at, size, scale, ..
             } => around(at.0, at.1, at.0 + size.0, at.1 + size.1, 8.0 * scale),
         }
     }
 }
+
+/// How big the resting mark is.
+const REST: f32 = 22.0;
 
 /// An arrow's target, where its tail is, and the way it points from there.
 type Tail = (Rect, (f32, f32), (f32, f32));
@@ -394,6 +425,69 @@ impl Painter {
                     paints.push(Paint::Arrow {
                         tip: edge,
                         tail,
+                        scale,
+                    });
+                }
+                Shape::Tag { near, text } => {
+                    let (_, scale) = monitor_of(*near);
+                    let size = 15.0 * scale * text_scale;
+                    let Ok(layout) = self.text(text, size, true, 400.0 * scale) else {
+                        continue;
+                    };
+                    let (w, h) = Self::size_of(&layout);
+                    let screen = monitor_bounds(*near);
+                    let card = (w + 10.0 * scale, h + 2.0 * scale);
+                    // On its corner, so the control's own words stay readable.
+                    let at = (
+                        (near.x as f32 - 4.0 * scale)
+                            .clamp(screen.x as f32, (screen.x + screen.w) as f32 - card.0),
+                        (near.y as f32 - 4.0 * scale)
+                            .clamp(screen.y as f32, (screen.y + screen.h) as f32 - card.1),
+                    );
+                    paints.push(Paint::Tag {
+                        at,
+                        size: card,
+                        layout,
+                        scale,
+                    });
+                }
+                Shape::Grid { area } => {
+                    let (_, scale) = monitor_of(*area);
+                    let grid = Grid::new(*area);
+                    let mut keys = Vec::new();
+                    // Once the parts are small, letters would hide what is in
+                    // them.
+                    let size = (area.h as f32 / 12.0).min(48.0 * scale * text_scale);
+                    if size >= 9.0 * scale {
+                        for (row, line) in GRID_KEYS.iter().enumerate() {
+                            for (column, key) in line.iter().enumerate() {
+                                let cell = grid.cell(row as i32, column as i32);
+                                let word = key.to_uppercase().to_string();
+                                if let Ok(layout) = self.text(&word, size, true, 400.0 * scale) {
+                                    let (w, h) = Self::size_of(&layout);
+                                    let (x, y) = cell.center();
+                                    let corner = (x as f32 - w / 2.0, y as f32 - h / 2.0);
+                                    keys.push((corner, layout));
+                                }
+                            }
+                        }
+                    }
+                    paints.push(Paint::Grid {
+                        area: *area,
+                        keys,
+                        scale,
+                    });
+                }
+                Shape::Rest { at, progress } => {
+                    let (_, scale) = monitor_of(Rect {
+                        x: at.0,
+                        y: at.1,
+                        w: 1,
+                        h: 1,
+                    });
+                    paints.push(Paint::Rest {
+                        at: (at.0 as f32, at.1 as f32),
+                        progress: *progress,
                         scale,
                     });
                 }
@@ -605,6 +699,86 @@ impl Painter {
                         rt.DrawLine(tail, base, &mark, 9.0 * scale, &self.round);
                         rt.FillGeometry(&path, &mark, None);
                     }
+                    Paint::Tag {
+                        at,
+                        size,
+                        layout,
+                        scale,
+                    } => {
+                        let corner = local(at.0, at.1);
+                        let card = D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: corner.X,
+                                top: corner.Y,
+                                right: corner.X + size.0,
+                                bottom: corner.Y + size.1,
+                            },
+                            radiusX: 4.0 * scale,
+                            radiusY: 4.0 * scale,
+                        };
+                        rt.FillRoundedRectangle(&card, &brush(colours.mark)?);
+                        rt.DrawRoundedRectangle(&card, &brush(colours.halo)?, 1.5 * scale, None);
+                        rt.DrawTextLayout(
+                            D2D_POINT_2F {
+                                X: corner.X + 5.0 * scale,
+                                Y: corner.Y + scale,
+                            },
+                            layout,
+                            &brush(D2D1_COLOR_F {
+                                a: 1.0,
+                                ..colours.halo
+                            })?,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        );
+                    }
+                    Paint::Grid { area, keys, scale } => {
+                        let (halo, mark) = (brush(colours.halo)?, brush(colours.mark)?);
+                        let edges = |start: i32, size: i32| {
+                            (0..4).map(move |i| (start + size * i / 3) as f32)
+                        };
+                        let (l, t) = (area.x as f32, area.y as f32);
+                        let (r, b) = (l + area.w as f32, t + area.h as f32);
+                        for (colour, width) in [(&halo, 4.0), (&mark, 2.0)] {
+                            for x in edges(area.x, area.w) {
+                                rt.DrawLine(local(x, t), local(x, b), colour, width * scale, None);
+                            }
+                            for y in edges(area.y, area.h) {
+                                rt.DrawLine(local(l, y), local(r, y), colour, width * scale, None);
+                            }
+                        }
+                        for ((x, y), layout) in keys {
+                            let nudge = 1.5 * scale;
+                            for (dx, dy, colour) in [
+                                (nudge, nudge, &halo),
+                                (-nudge, -nudge, &halo),
+                                (0.0, 0.0, &mark),
+                            ] {
+                                rt.DrawTextLayout(
+                                    local(x + dx, y + dy),
+                                    layout,
+                                    colour,
+                                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                );
+                            }
+                        }
+                    }
+                    Paint::Rest {
+                        at,
+                        progress,
+                        scale,
+                    } => {
+                        let ring = |radius: f32| D2D1_ELLIPSE {
+                            point: local(at.0, at.1),
+                            radiusX: radius * scale,
+                            radiusY: radius * scale,
+                        };
+                        let (halo, mark) = (brush(colours.halo)?, brush(colours.mark)?);
+                        rt.DrawEllipse(&ring(REST), &halo, 5.0 * scale, None);
+                        rt.DrawEllipse(&ring(REST), &mark, 2.0 * scale, None);
+                        // Closes in on the point: the click comes when it is
+                        // gone.
+                        rt.DrawEllipse(&ring(REST * (1.0 - progress)), &mark, 4.0 * scale, None);
+                    }
                     Paint::Card {
                         at,
                         size,
@@ -708,5 +882,81 @@ mod tests {
             spot.w >= screen.w && spot.h >= screen.h,
             "{spot:?} {screen:?}"
         );
+    }
+
+    /// The marks painted into memory, as RGBA.
+    fn painted(shapes: &[Shape]) -> (Rect, Vec<u8>) {
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
+            BITMAPINFOHEADER, DIB_RGB_COLORS,
+        };
+        let painter = Painter::new().unwrap();
+        let (area, paints) = painter.plan(shapes, 1.0).unwrap();
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: area.w,
+                    biHeight: -area.h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap =
+                CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(dc, bitmap.into());
+            painter.paint(dc, area, &paints).unwrap();
+            let size = (area.w * area.h * 4) as usize;
+            let bgra = std::slice::from_raw_parts(bits.cast::<u8>(), size);
+            let rgba = bgra
+                .chunks(4)
+                .flat_map(|p| [p[2], p[1], p[0], p[3]])
+                .collect();
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            (area, rgba)
+        }
+    }
+
+    #[test]
+    fn letters_grid_and_resting_mark_are_drawn_where_they_belong() {
+        let r = |x, y, w, h| Rect { x, y, w, h };
+        let shapes = [
+            Shape::Grid {
+                area: r(200, 200, 900, 600),
+            },
+            Shape::Tag {
+                near: r(240, 220, 80, 30),
+                text: "AS".into(),
+            },
+            Shape::Outline {
+                rect: r(400, 230, 120, 40),
+            },
+            Shape::Rest {
+                at: (1000, 700),
+                progress: 0.4,
+            },
+        ];
+        let (area, rgba) = painted(&shapes);
+        let alpha = |x: i32, y: i32| rgba[(((y - area.y) * area.w + x - area.x) * 4 + 3) as usize];
+        assert!(alpha(500, 500) > 0 && alpha(240, 220) > 0);
+        assert_eq!(alpha(450, 250), 0, "the control under a ring stays clear");
+        assert_eq!(alpha(215, 780), 0);
+        // To look at: COMOCHI_PICTURE=marks.png
+        if let Some(file) = std::env::var_os("COMOCHI_PICTURE") {
+            image::save_buffer(
+                file,
+                &rgba,
+                area.w as u32,
+                area.h as u32,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        }
     }
 }

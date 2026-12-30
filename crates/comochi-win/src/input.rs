@@ -17,6 +17,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MBUTTONDOWN, WM_RBUTTONDOWN,
 };
 
+/// Goes with everything CoMochi itself sends, to tell it from what the person
+/// sends through an on-screen keyboard, an eye tracker or a switch box, which
+/// Windows also calls injected.
+pub const OURS: usize = 0x4D6F_6368;
+/// Windows marks the mouse messages it makes from touch and pen this way.
+const FROM_TOUCH: usize = 0xFF51_5700;
+
+fn software(injected: bool, extra: usize) -> bool {
+    injected && (extra == OURS || extra & 0xFFFF_FF00 == FROM_TOUCH)
+}
+
 /// Physical events seen.
 static EVENTS: AtomicU64 = AtomicU64::new(0);
 /// Tick of the last physical event.
@@ -50,7 +61,7 @@ unsafe extern "system" fn on_mouse(code: i32, message: WPARAM, data: LPARAM) -> 
     if code == HC_ACTION as i32 {
         // SAFETY: for this hook, lparam points at the event for the call's length.
         let event = unsafe { &*(data.0 as *const MSLLHOOKSTRUCT) };
-        if event.flags & LLMHF_INJECTED == 0 {
+        if !software(event.flags & LLMHF_INJECTED != 0, event.dwExtraInfo) {
             physical();
             if matches!(
                 message.0 as u32,
@@ -69,7 +80,7 @@ unsafe extern "system" fn on_key(code: i32, message: WPARAM, data: LPARAM) -> LR
     if code == HC_ACTION as i32 {
         // SAFETY: as above.
         let event = unsafe { &*(data.0 as *const KBDLLHOOKSTRUCT) };
-        if !event.flags.contains(LLKHF_INJECTED) {
+        if !software(event.flags.contains(LLKHF_INJECTED), event.dwExtraInfo) {
             physical();
             let key = event.vkCode as u16;
             if [VK_MENU, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN]
@@ -197,4 +208,18 @@ pub fn stop_pressed() -> bool {
 pub fn clear_stop() {
     ARMED_UNTIL.store(0, SeqCst);
     STOP.store(false, SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_on_screen_keyboard_is_the_person_and_comochi_is_not() {
+        assert!(!software(false, 0));
+        assert!(!software(true, 0), "an on-screen keyboard");
+        assert!(software(true, OURS));
+        assert!(software(true, 0xFF51_578A), "CoMochi's own touch");
+        assert!(!software(false, 0xFF51_578A), "a finger");
+    }
 }

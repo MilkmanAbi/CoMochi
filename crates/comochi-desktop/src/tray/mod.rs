@@ -187,7 +187,9 @@ fn choose(window: HWND) {
         return;
     };
     let newer = updates::available(&home);
-    let Some(choice) = menu::show(window, status.as_ref(), newer.as_deref()) else {
+    let file = home.join(comochi_core::access::FILE);
+    let settings = comochi_core::access::Settings::load(&file).unwrap_or_default();
+    let Some(choice) = menu::show(window, status.as_ref(), newer.as_deref(), &settings) else {
         return;
     };
     match choice {
@@ -206,7 +208,11 @@ fn choose(window: HWND) {
             );
         },
         Choice::Update => {
-            paint(window, false, Some("Updating CoMochi. It restarts when done."));
+            paint(
+                window,
+                false,
+                Some("Updating CoMochi. It restarts when done."),
+            );
             updates::install(window, tell);
         }
         Choice::CheckUpdates => updates::check(window, &home, true, tell),

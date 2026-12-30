@@ -163,6 +163,18 @@ pub enum Command {
         #[arg(long)]
         remote: bool,
     },
+    /// Tools for you rather than an agent: hear a window, press things without a
+    /// mouse, colour filters. Alone, lists them; `access on` turns the keys on
+    ///
+    /// access sounds | access read "Paint" | access set filter amber |
+    /// access set hints j | access save settings.wav "Settings" |
+    /// access ask "click save"
+    Access {
+        /// on, off, set, save, or one of the tools
+        what: Option<String>,
+        /// For set: name and value. For save: file and window. Else: a window
+        rest: Vec<String>,
+    },
     /// Click an element (ref) or a pixel of the last picture (@x,y)
     Click {
         w: String,
@@ -459,6 +471,29 @@ impl Command {
                     ("find", find.clone().map(Value::from)),
                 ]),
             ),
+            Command::Access { what, rest } => {
+                let nth = |i: usize| rest.get(i).cloned().map(Value::from);
+                let params = match what.as_deref() {
+                    None => json!({}),
+                    Some(flag @ ("on" | "off")) => json!({ "set": "on", "to": flag }),
+                    Some("set") if rest.len() == 2 => json!({ "set": rest[0], "to": rest[1] }),
+                    Some("set") => return Err("set needs a name and a value".into()),
+                    Some("save") => {
+                        let file = rest.first().ok_or("save needs a file name")?;
+                        // The daemon works in another folder.
+                        let file = std::path::absolute(file).map_err(|e| e.to_string())?;
+                        given(vec![
+                            ("save", Some(json!(file.to_string_lossy()))),
+                            ("window", nth(1)),
+                        ])
+                    }
+                    Some("ask") if !rest.is_empty() => {
+                        given(vec![("ask", nth(0)), ("window", nth(1))])
+                    }
+                    Some(tool) => given(vec![("run", Some(json!(tool))), ("window", nth(0))]),
+                };
+                plan(method::ACCESS, params)
+            }
             Command::Click { w, target, button } => {
                 let mut step = vec![json!("click"), json!(target)];
                 step.extend(button.clone().map(Value::from));

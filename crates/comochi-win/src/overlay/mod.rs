@@ -48,17 +48,34 @@ enum Order {
     Announce(String),
 }
 
-fn sender() -> &'static Mutex<Option<Sender<Order>>> {
-    static SENDER: Mutex<Option<Sender<Order>>> = Mutex::new(None);
-    &SENDER
+/// A window of marks of its own: what one owner clears is never another's.
+struct Layer {
+    class: PCWSTR,
+    sender: Mutex<Option<Sender<Order>>>,
 }
 
-fn send(order: Order) -> Result<(), String> {
-    let mut slot = sender().lock().map_err(|_| "overlay thread poisoned")?;
+// SAFETY: the class is a constant string.
+unsafe impl Sync for Layer {}
+
+const fn layer(class: PCWSTR) -> Layer {
+    Layer {
+        class,
+        sender: Mutex::new(None),
+    }
+}
+
+/// What agents draw.
+static AGENTS: Layer = layer(CLASS);
+/// What the person's own tools draw, and what goes with their pointer.
+static PERSON: Layer = layer(w!("CoMochiPersonOverlay"));
+static POINTER: Layer = layer(w!("CoMochiPointerOverlay"));
+
+fn send(layer: &'static Layer, order: Order) -> Result<(), String> {
+    let mut slot = layer.sender.lock().map_err(|_| "overlay thread poisoned")?;
     if slot.is_none() {
         let (tx, rx) = mpsc::channel();
         let (ready, started) = mpsc::channel();
-        std::thread::spawn(move || run(rx, ready));
+        std::thread::spawn(move || run(rx, ready, layer.class_name()));
         started
             .recv_timeout(Duration::from_secs(5))
             .map_err(|_| "the overlay did not start".to_string())??;
@@ -69,39 +86,73 @@ fn send(order: Order) -> Result<(), String> {
         .ok_or_else(|| "the overlay has stopped".to_string())
 }
 
-/// Replaces what is drawn. Empty clears.
-pub fn show(overlays: &[Overlay], text_scale: f32) -> Result<(), String> {
+/// The name of a window class, which may cross threads.
+#[derive(Clone, Copy)]
+struct ClassName(PCWSTR);
+// SAFETY: as above.
+unsafe impl Send for ClassName {}
+
+impl Layer {
+    fn class_name(&self) -> ClassName {
+        ClassName(self.class)
+    }
+}
+
+fn replace(layer: &'static Layer, overlays: &[Overlay], text_scale: f32) -> Result<(), String> {
     // Nothing to clear if nothing was ever drawn.
-    if overlays.is_empty() && sender().lock().is_ok_and(|s| s.is_none()) {
+    if overlays.is_empty() && layer.sender.lock().is_ok_and(|s| s.is_none()) {
         return Ok(());
     }
-    send(Order::Show {
-        overlays: overlays.to_vec(),
-        text_scale,
-    })
+    send(
+        layer,
+        Order::Show {
+            overlays: overlays.to_vec(),
+            text_scale,
+        },
+    )
+}
+
+/// Replaces what agents have drawn. Empty clears.
+pub fn show(overlays: &[Overlay], text_scale: f32) -> Result<(), String> {
+    replace(&AGENTS, overlays, text_scale)
+}
+
+/// Replaces what the person's own tools have drawn.
+pub fn show_person(overlays: &[Overlay], text_scale: f32) -> Result<(), String> {
+    replace(&PERSON, overlays, text_scale)
+}
+
+/// Replaces what goes with the pointer.
+pub fn show_pointer(overlays: &[Overlay]) -> Result<(), String> {
+    replace(&POINTER, overlays, 1.0)
+}
+
+/// The whole monitor a point is on.
+pub fn monitor_at(x: i32, y: i32) -> Rect {
+    draw::monitor_bounds(Rect { x, y, w: 1, h: 1 })
 }
 
 /// Has the person's screen reader say this.
 pub fn announce(text: &str) -> Result<(), String> {
-    send(Order::Announce(text.to_string()))
+    send(&AGENTS, Order::Announce(text.to_string()))
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-fn create() -> Result<HWND, String> {
+fn create(class: PCWSTR) -> Result<HWND, String> {
     unsafe {
         let instance = GetModuleHandleW(None).map_err(|e| e.message())?;
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(procedure),
             hInstance: instance.into(),
-            lpszClassName: CLASS,
+            lpszClassName: class,
             ..Default::default()
         });
         let window = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
-            CLASS,
+            class,
             w!("CoMochi"),
             WS_POPUP,
             0,
@@ -161,6 +212,11 @@ fn placed(overlays: &[Overlay]) -> Vec<Shape> {
                     over: shift(*over),
                     text: text.clone(),
                 },
+                Shape::Tag { near, text } => Shape::Tag {
+                    near: shift(*near),
+                    text: text.clone(),
+                },
+                Shape::Grid { .. } | Shape::Rest { .. } => o.shape.clone(),
             })
         })
         .collect()
@@ -254,8 +310,8 @@ fn announce_now(window: HWND, text: &str) {
     }
 }
 
-fn run(orders: Receiver<Order>, ready: Sender<Result<(), String>>) {
-    let started = create().and_then(|window| {
+fn run(orders: Receiver<Order>, ready: Sender<Result<(), String>>, class: ClassName) {
+    let started = create(class.0).and_then(|window| {
         Painter::new()
             .map(|painter| (window, painter))
             .map_err(|e| e.message())

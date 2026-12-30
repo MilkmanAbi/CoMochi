@@ -1,5 +1,6 @@
 //! The tray menu: what it offers, and which call each choice makes.
 
+use comochi_core::access::{colour::Filter, Command, Settings};
 use comochi_proto::{method, Mode, Status};
 use serde_json::{json, Value};
 use windows::core::{HSTRING, PCWSTR};
@@ -21,6 +22,9 @@ pub enum Choice {
     DesktopShow,
     DesktopHide,
     DesktopEnd,
+    /// One of the person's own tools.
+    Tool(Command),
+    ToolsOn(bool),
     OpenFolder,
     /// Install the newer version a check found.
     Update,
@@ -46,6 +50,11 @@ impl Choice {
             Choice::DesktopShow => desktop("show"),
             Choice::DesktopHide => desktop("hide"),
             Choice::DesktopEnd => desktop("close"),
+            Choice::Tool(command) => Some((method::ACCESS, json!({ "run": command.word() }))),
+            Choice::ToolsOn(on) => Some((
+                method::ACCESS,
+                json!({"set": "on", "to": if on { "on" } else { "off" }}),
+            )),
             Choice::StopDaemon => Some((method::SHUTDOWN, json!({}))),
             Choice::OpenFolder | Choice::Update | Choice::CheckUpdates | Choice::Exit => None,
         }
@@ -95,7 +104,50 @@ fn heading(menu: HMENU, text: &str) {
     }
 }
 
-fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>, newer: Option<&str>) {
+fn tools(b: &mut Builder, menu: HMENU, s: &Settings) {
+    b.item(menu, "On", Choice::ToolsOn(!s.on), s.on, true);
+    heading(menu, &format!("Then press {} and a key", s.leader));
+    let bindings = s.bindings();
+    let mut entry = |command: Command, checked: bool| {
+        let key = bindings.iter().find(|(_, c)| *c == command);
+        let key = key.map_or(String::new(), |(k, _)| format!("\t{}", k.to_uppercase()));
+        // A menu names things; "on or off" is what its tick says.
+        let about = command.about();
+        let about = about.strip_suffix(", on or off").unwrap_or(about);
+        let mut letters = about.chars();
+        let text = letters
+            .next()
+            .map(|c| c.to_uppercase().chain(letters).collect::<String>())
+            .unwrap_or_default();
+        b.item(
+            menu,
+            &format!("{text}{key}"),
+            Choice::Tool(command),
+            checked,
+            s.on,
+        );
+    };
+    entry(Command::Help, false);
+    for (command, on) in [
+        (Command::SpeakFocus, s.speak_focus),
+        (Command::SoundFocus, s.sound_focus),
+        (Command::RingFocus, s.ring_focus),
+        (Command::Crosshair, s.crosshair),
+        (Command::Dwell, s.dwell),
+        (Command::DeepBlacks, s.deep_blacks),
+        (Command::Filter, s.filter != Filter::None),
+    ] {
+        entry(command, on);
+    }
+}
+
+fn fill(
+    builder: &mut Builder,
+    menu: HMENU,
+    status: Option<&Status>,
+    newer: Option<&str>,
+    settings: &Settings,
+) {
     match status {
         None => heading(menu, "CoMochi is not running"),
         Some(status) => {
@@ -143,6 +195,8 @@ fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>, newer: Opti
             });
         }
     }
+    // The person's tools work whether or not an agent ever comes.
+    builder.submenu(menu, "Access tools", |b, menu| tools(b, menu, settings));
     separator(menu);
     match newer {
         Some(version) => builder.item(
@@ -172,12 +226,17 @@ fn fill(builder: &mut Builder, menu: HMENU, status: Option<&Status>, newer: Opti
 }
 
 /// Shows the menu at the pointer and returns what was chosen.
-pub fn show(owner: HWND, status: Option<&Status>, newer: Option<&str>) -> Option<Choice> {
+pub fn show(
+    owner: HWND,
+    status: Option<&Status>,
+    newer: Option<&str>,
+    settings: &Settings,
+) -> Option<Choice> {
     let menu = unsafe { CreatePopupMenu() }.ok()?;
     let mut builder = Builder {
         choices: Vec::new(),
     };
-    fill(&mut builder, menu, status, newer);
+    fill(&mut builder, menu, status, newer, settings);
     let mut at = POINT::default();
     let picked = unsafe {
         let _ = GetCursorPos(&mut at);
@@ -209,7 +268,7 @@ mod tests {
         let mut builder = Builder {
             choices: Vec::new(),
         };
-        fill(&mut builder, menu, status, newer);
+        fill(&mut builder, menu, status, newer, &Settings::default());
         unsafe {
             let _ = DestroyMenu(menu);
         }
@@ -221,6 +280,7 @@ mod tests {
         let idle = offered(None, None);
         assert!(!idle.iter().any(|c| matches!(c, Choice::Mode(_))));
         assert!(idle.contains(&Choice::Exit));
+        assert!(idle.contains(&Choice::ToolsOn(true)));
         assert!(idle.contains(&Choice::CheckUpdates) && !idle.contains(&Choice::Update));
         let behind = offered(None, Some("9.9.9"));
         assert!(behind.contains(&Choice::Update) && !behind.contains(&Choice::CheckUpdates));

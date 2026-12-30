@@ -239,6 +239,7 @@ impl Power for WindowsPower {
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
                     dwFlags: MOUSEEVENTF_MOVE,
+                    dwExtraInfo: crate::input::OURS,
                     ..Default::default()
                 },
             },

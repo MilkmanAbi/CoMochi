@@ -5,11 +5,13 @@
 //! desktop; [`Role`] says which.
 
 use crate::desktop::Desktop;
+use comochi_core::access::Command;
 use comochi_core::approval::{Prompt, ANSWER_WAIT};
 use comochi_core::separate::SeparateDesktop;
 use comochi_core::{Backends, Engine, Setup};
 use comochi_ipc::{Connection, Listener};
 use comochi_proto::{method, paths, Request, Response};
+use comochi_win::access::{Access, Wish};
 use comochi_win::{dialog, process, WindowsPlatform, WindowsPower, WindowsPresenter};
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -52,7 +54,69 @@ fn host_of(pid: u32) -> Vec<u32> {
         .collect()
 }
 
-fn converse(mut connection: Connection, jobs: &Sender<Job>) {
+/// Set to anything, the person's tools play, speak, draw and take nothing, and
+/// replies say what would have been said. For tests.
+const SILENT: &str = "COMOCHI_ACCESS_SILENT";
+
+/// Runs what the person typed through the engine, like any other caller.
+fn wish(jobs: Sender<Job>) -> Wish {
+    Arc::new(move |mut params, window| {
+        if !window.trim().is_empty() {
+            params["window"] = window.into();
+        }
+        let (reply, answer) = mpsc::channel();
+        let job = Job::Call {
+            request: Request {
+                id: 0,
+                session: method::PERSON.into(),
+                method: method::DO.into(),
+                params,
+            },
+            host: Vec::new(),
+            reply,
+        };
+        if jobs.send(job).is_err() {
+            return "CoMochi is stopping.".into();
+        }
+        let said = answer
+            .recv()
+            .map(|r| r.joined_text())
+            .unwrap_or_else(|_| "CoMochi is stopping.".into());
+        // The advice after a problem is about calls, which are not for ears.
+        let said: Vec<&str> = said
+            .lines()
+            .map(|l| l.split(" Next: ").next().unwrap_or(l))
+            .filter(|l| !l.starts_with("Next:"))
+            .collect();
+        said.join(". ")
+    })
+}
+
+/// The person's tools answer from here, on the connection's own thread, so an
+/// agent's long call never holds them up.
+fn access(tools: &Access, request: &Request) -> Response {
+    let text = |name: &str| request.params[name].as_str().map(str::to_string);
+    let window = text("window");
+    let answer = if let Some(wish) = text("ask") {
+        Ok(tools.wish(&wish, window))
+    } else if let Some(name) = text("run") {
+        Command::named(&name)
+            .ok_or_else(|| format!("no command {name}; see: mochictl access"))
+            .and_then(|command| tools.run(command, window))
+    } else if let Some(file) = text("save") {
+        tools.save(file.into(), window)
+    } else if let Some(name) = text("set") {
+        tools.set(&name, &text("to").unwrap_or_default())
+    } else {
+        tools.status()
+    };
+    match answer {
+        Ok(said) => Response::ok(request.id, said),
+        Err(problem) => Response::error(request.id, problem),
+    }
+}
+
+fn converse(mut connection: Connection, jobs: &Sender<Job>, tools: Option<&Access>) {
     let host = host_of(connection.client_pid());
     let mut sessions = HashSet::new();
     loop {
@@ -64,6 +128,16 @@ fn converse(mut connection: Connection, jobs: &Sender<Job>) {
                 break;
             }
         };
+        if request.method == method::ACCESS {
+            let response = match tools {
+                Some(tools) => access(tools, &request),
+                None => Response::error(request.id, "not on this desktop"),
+            };
+            if connection.send(&response).is_err() {
+                break;
+            }
+            continue;
+        }
         sessions.insert(request.session.clone());
         let id = request.id;
         let (reply, answer) = mpsc::channel();
@@ -87,14 +161,19 @@ fn converse(mut connection: Connection, jobs: &Sender<Job>) {
     });
 }
 
-fn listen(mut listener: Listener, jobs: Sender<Job>, open: Arc<AtomicUsize>) {
+fn listen(
+    mut listener: Listener,
+    jobs: Sender<Job>,
+    open: Arc<AtomicUsize>,
+    tools: Option<Arc<Access>>,
+) {
     loop {
         match listener.accept() {
             Ok(connection) => {
-                let (jobs, open) = (jobs.clone(), Arc::clone(&open));
+                let (jobs, open, tools) = (jobs.clone(), Arc::clone(&open), tools.clone());
                 open.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
-                    converse(connection, &jobs);
+                    converse(connection, &jobs, tools.as_deref());
                     open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -152,9 +231,14 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
 
     let (send, jobs): (Sender<Job>, Receiver<Job>) = mpsc::channel();
     let open = Arc::new(AtomicUsize::new(0));
+    // The person is at the main desktop, not at an agent's separate one.
+    let tools = (role == Role::Main).then(|| {
+        let silent = std::env::var_os(SILENT).is_some();
+        Arc::new(Access::start(&home, silent, wish(send.clone())))
+    });
     {
-        let open = Arc::clone(&open);
-        std::thread::spawn(move || listen(listener, send, open));
+        let (open, tools) = (Arc::clone(&open), tools.clone());
+        std::thread::spawn(move || listen(listener, send, open, tools));
     }
 
     // Callers waiting for a window to change. They hold up nobody else.
@@ -249,6 +333,7 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
             && open.load(Ordering::SeqCst) == 0
             && last_use.elapsed() >= IDLE_EXIT
             && !engine.busy()
+            && !tools.as_ref().is_some_and(|t| t.is_on())
         {
             break;
         }

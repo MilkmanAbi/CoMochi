@@ -18,6 +18,8 @@
 //! | [`overlay`] | Highlights, arrows and captions drawn over the screen |
 //! | [`magnify`] | Full-screen zoom and colour filters |
 //! | [`speech`], [`sound`] | Speaking to the person, and chimes |
+//! | [`access`] | The person's own tools: hearing windows, keys, pointer aids, colours |
+//! | [`white`] | Where white is, for colour effects with HDR on |
 //! | [`toast`] | Windows notifications, their buttons, and the stop shortcut |
 //! | [`presenter`] | Implements the engine's `Presenter` from the three above |
 //! | [`logging`] | A log file for programs without a console |
@@ -25,6 +27,7 @@
 
 #![cfg(windows)]
 
+pub mod access;
 pub mod act;
 pub mod banner;
 pub mod capture;
@@ -50,6 +53,7 @@ pub mod speech;
 pub mod toast;
 pub mod uia;
 pub mod update;
+pub mod white;
 pub mod win;
 
 pub use platform::WindowsPlatform;

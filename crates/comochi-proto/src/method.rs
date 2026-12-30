@@ -22,6 +22,10 @@ pub const HELLO: &str = "hello";
 pub const STATUS: &str = "status";
 /// Show, hide, end or prepare the separate desktop.
 pub const DESKTOP: &str = "desktop";
+/// The person's own tools. Never offered to agents.
+pub const ACCESS: &str = "access";
+/// The session the person's own wishes run in.
+pub const PERSON: &str = "person";
 /// Stop the daemon, releasing everything it holds.
 pub const SHUTDOWN: &str = "shutdown";
 /// Check that the daemon answers.

@@ -326,6 +326,10 @@ impl Engine {
                 }
             }
         }
+        // Someone listening wants what happened, not the window read out.
+        if call.session == comochi_proto::method::PERSON {
+            return Ok(Reply::text(done.join(". ")));
+        }
         // What is there now, so the next choice needs no other call.
         if let Ok(info) = self.window_meant(call, &json!({})) {
             done.push(self.in_words(call, &info, None));

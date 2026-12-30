@@ -331,6 +331,11 @@ impl Engine {
             method::DO,
             method::SCREEN,
         ];
+        if self.mode() == Mode::Separate && call.session == method::PERSON {
+            return Err(
+                "CoMochi is working on its separate desktop. Choose another mode first".into(),
+            );
+        }
         if self.mode() == Mode::Separate && forwarded.contains(&method) {
             if let Some(separate) = &mut self.separate {
                 let only = self

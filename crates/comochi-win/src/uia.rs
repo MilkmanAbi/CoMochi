@@ -108,6 +108,50 @@ impl Walker {
         }
     }
 
+    /// The same properties, of one element.
+    fn single(&self) -> crate::Result<IUIAutomationCacheRequest> {
+        unsafe {
+            let cache = self.automation.CreateCacheRequest()?;
+            for &property in PROPERTIES {
+                cache.AddProperty(property)?;
+            }
+            cache.SetTreeScope(TreeScope_Element)?;
+            Ok(cache)
+        }
+    }
+
+    pub fn focused(&self) -> crate::Result<Node> {
+        let element = unsafe {
+            self.automation
+                .GetFocusedElementBuildCache(&self.single()?)?
+        };
+        Ok(describe(&element))
+    }
+
+    pub fn at(&self, point: windows::Win32::Foundation::POINT) -> crate::Result<Node> {
+        let element = unsafe {
+            self.automation
+                .ElementFromPointBuildCache(point, &self.single()?)?
+        };
+        Ok(describe(&element))
+    }
+
+    pub fn watch_focus(
+        &self,
+        handler: &IUIAutomationFocusChangedEventHandler,
+    ) -> crate::Result<()> {
+        unsafe {
+            self.automation
+                .AddFocusChangedEventHandler(&self.single()?, handler)
+        }
+    }
+
+    pub fn unwatch_focus(&self, handler: &IUIAutomationFocusChangedEventHandler) {
+        unsafe {
+            let _ = self.automation.RemoveFocusChangedEventHandler(handler);
+        }
+    }
+
     /// Reads `window` together with its open dialogs and menus.
     pub fn snapshot(&self, window: HWND) -> crate::Result<Tree> {
         let mut walk = Walk {
@@ -158,6 +202,20 @@ impl Walker {
             truncated: walk.truncated,
         })
     }
+}
+
+/// One element with its properties already fetched, without what is in it.
+pub fn describe(element: &IUIAutomationElement) -> Node {
+    let mut walk = Walk {
+        elements: Vec::new(),
+        native: HashSet::new(),
+        focus: None,
+        truncated: false,
+    };
+    // Depth 1: a window here is a dialog, not the top of a tree.
+    let mut node = walk.node(element, 1);
+    node.handle = None;
+    node
 }
 
 /// The element that stands for a native window.

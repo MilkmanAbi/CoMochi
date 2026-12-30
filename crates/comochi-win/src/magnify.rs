@@ -12,6 +12,7 @@
 //! aside until that input ends.
 
 use crate::process;
+use comochi_core::access::colour::{self, Filter, Matrix};
 use comochi_core::model::Rect;
 use comochi_core::platform::Point;
 use comochi_core::present::{Colours, Lens};
@@ -64,6 +65,7 @@ impl View {
 enum Order {
     Zoom(f64, Option<Point>, Sender<Result<(), String>>),
     Colours(Colours, Sender<Result<(), String>>),
+    Person(Matrix, Sender<Result<(), String>>),
     Fit(Rect, Sender<View>),
     Lens(Option<Lens>, Sender<Result<(), String>>),
     Reset(Sender<()>),
@@ -128,6 +130,16 @@ pub fn around(points: impl IntoIterator<Item = Point>) -> Rect {
     }
 }
 
+/// The person's own colour filter. It stays when an agent changes or resets
+/// colours: theirs go on top of it.
+pub fn person_filter(filter: Matrix) -> Result<(), String> {
+    // Nothing to take away if nothing was ever put on.
+    if filter.is_identity() && sender().lock().is_ok_and(|s| s.is_none()) {
+        return Ok(());
+    }
+    ask(|tx| Order::Person(filter, tx)).unwrap_or(Err("the magnifier stopped".into()))
+}
+
 /// The presenter's handle on the magnifier thread.
 #[derive(Default)]
 pub struct Magnifier;
@@ -164,6 +176,9 @@ struct State {
     y: i32,
     aside: bool,
     tinted: bool,
+    /// The person's filter, and an agent's over it.
+    person: Matrix,
+    agent: Colours,
     held_until: Instant,
     last_cursor: Point,
     last_caret: Option<Rect>,
@@ -343,9 +358,10 @@ impl State {
         })
     }
 
-    fn colours(&mut self, colours: Colours) -> Result<(), String> {
+    fn tint(&mut self, person: Matrix, agent: Colours) -> Result<(), String> {
         self.start()?;
-        if colours != Colours::Normal && self.someone_else_tints() {
+        let both = person.then(&matrix(agent, crate::white::level()));
+        if !both.is_identity() && self.someone_else_tints() {
             self.stop_if_idle();
             let who = if process::running("backdrop.exe") {
                 "Backdrop's colour filter is on"
@@ -354,11 +370,12 @@ impl State {
             };
             return Err(format!("conflict: {who}; turn it off first"));
         }
-        let effect = effect(colours);
+        let effect = effect(&both);
         if !unsafe { MagSetFullscreenColorEffect(&effect) }.as_bool() {
             return Err("Windows would not change the screen colours".into());
         }
-        self.tinted = colours != Colours::Normal;
+        self.tinted = !both.is_identity();
+        (self.person, self.agent) = (person, agent);
         self.stop_if_idle();
         Ok(())
     }
@@ -382,46 +399,44 @@ impl State {
         if self.level > 1.0 {
             let _ = self.zoom(1.0, None);
         }
-        if self.tinted {
-            let _ = self.colours(Colours::Normal);
+        if self.agent != Colours::Normal {
+            let _ = self.tint(self.person, Colours::Normal);
         }
         self.level = 1.0;
-        self.tinted = false;
         self.stop_if_idle();
     }
 }
 
-fn effect(colours: Colours) -> MAGCOLOREFFECT {
+/// An agent's colours. What adds light is a share of white, which with HDR on
+/// is not 1.
+fn matrix(colours: Colours, white: f32) -> Matrix {
+    match colours {
+        Colours::Normal => Matrix::IDENTITY,
+        Colours::Invert => colour::effect(Filter::Inverted, 100, false, white),
+        Colours::Grayscale => colour::effect(Filter::Grayscale, 100, false, white),
+        Colours::Contrast => {
+            let mut m = Matrix::IDENTITY;
+            for i in 0..3 {
+                m.m[i][i] = 1.5;
+                m.o[i] = -0.25;
+            }
+            colour::at_white(m, white)
+        }
+    }
+}
+
+fn effect(matrix: &Matrix) -> MAGCOLOREFFECT {
     let mut effect = MAGCOLOREFFECT::default();
     let m = &mut effect.transform;
     // Row = input channel, column = output channel, row 4 = offset.
-    let set = |m: &mut [f32; 25], row: usize, column: usize, v: f32| m[row * 5 + column] = v;
-    match colours {
-        Colours::Normal => (0..5).for_each(|i| set(m, i, i, 1.0)),
-        Colours::Invert => {
-            for i in 0..3 {
-                set(m, i, i, -1.0);
-                set(m, 4, i, 1.0);
-            }
-            set(m, 3, 3, 1.0);
-            set(m, 4, 4, 1.0);
+    for out in 0..3 {
+        for input in 0..3 {
+            m[input * 5 + out] = matrix.m[out][input];
         }
-        Colours::Grayscale => {
-            for (row, weight) in [0.299, 0.587, 0.114].into_iter().enumerate() {
-                (0..3).for_each(|column| set(m, row, column, weight));
-            }
-            set(m, 3, 3, 1.0);
-            set(m, 4, 4, 1.0);
-        }
-        Colours::Contrast => {
-            for i in 0..3 {
-                set(m, i, i, 1.5);
-                set(m, 4, i, -0.25);
-            }
-            set(m, 3, 3, 1.0);
-            set(m, 4, 4, 1.0);
-        }
+        m[4 * 5 + out] = matrix.o[out];
     }
+    m[3 * 5 + 3] = 1.0;
+    m[4 * 5 + 4] = 1.0;
     effect
 }
 
@@ -481,6 +496,8 @@ fn run(orders: Receiver<Order>) {
         y: 0,
         aside: false,
         tinted: false,
+        person: Matrix::IDENTITY,
+        agent: Colours::Normal,
         held_until: Instant::now(),
         last_cursor: cursor(),
         last_caret: None,
@@ -492,7 +509,10 @@ fn run(orders: Receiver<Order>) {
                 let _ = reply.send(state.zoom(level, centre));
             }
             Ok(Order::Colours(colours, reply)) => {
-                let _ = reply.send(state.colours(colours));
+                let _ = reply.send(state.tint(state.person, colours));
+            }
+            Ok(Order::Person(filter, reply)) => {
+                let _ = reply.send(state.tint(filter, state.agent));
             }
             Ok(Order::Fit(area, reply)) => {
                 let _ = reply.send(state.fit(area));
@@ -535,6 +555,15 @@ fn run(orders: Receiver<Order>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effects_have_windows_layout_and_know_where_white_is() {
+        let e = effect(&matrix(Colours::Invert, 2.0)).transform;
+        assert_eq!((e[0], e[20], e[18], e[24]), (-1.0, 2.0, 1.0, 1.0));
+        // Red in to green out is row 0, column 1.
+        let sepia = colour::effect(Filter::Sepia, 100, false, 0.0);
+        assert_eq!(effect(&sepia).transform[1], sepia.m[1][0]);
+    }
 
     #[test]
     fn views_and_areas() {

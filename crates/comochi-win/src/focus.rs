@@ -44,6 +44,7 @@ fn claim_input() {
             ki: KEYBDINPUT {
                 wVk: UNUSED_KEY,
                 dwFlags: flags,
+                dwExtraInfo: crate::input::OURS,
                 ..Default::default()
             },
         },

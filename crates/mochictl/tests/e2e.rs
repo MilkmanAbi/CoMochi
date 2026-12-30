@@ -86,6 +86,8 @@ impl Home {
         let mut command = Command::new(CTL);
         command
             .env("COMOCHI_HOME", &self.0)
+            // The access tools say in their reply what they would say aloud.
+            .env("COMOCHI_ACCESS_SILENT", "1")
             .env_remove("COMOCHI_SESSION");
         command
     }
@@ -1041,4 +1043,64 @@ fn a_small_model_fills_in_and_applies_a_form_through_simple_calls() {
     assert!(asked[2].contains("Did you mean"), "{}", asked[2]);
     assert!(asked[3].contains("applied: Mochi"), "{}", asked[3]);
     app.assert_not_foreground("a model's run");
+}
+
+#[test]
+fn the_person_s_tools_describe_a_window_and_keep_their_own_settings() {
+    let home = Home::quiet("access");
+    let app = Fixture::start(&home, "access");
+    let title = app.title.as_str();
+    let hints = home.ok(&["access", "hints", title]);
+    assert!(hints.contains("Apply, button"), "{hints}");
+    let read = home.ok(&["access", "read", title]);
+    assert!(
+        read.contains("text field") && read.contains("button"),
+        "{read}"
+    );
+    let sounds = home.ok(&["access", "sounds", title]);
+    assert!(sounds.contains(" notes. "), "{sounds}");
+
+    let file = home.0.join("window.wav");
+    let path = file.to_str().unwrap();
+    home.ok(&["access", "save", path, title]);
+    let wav = std::fs::read(&file).unwrap();
+    assert!(wav.starts_with(b"RIFF") && wav.len() > 44_100);
+    assert_ne!(
+        home.run(&["access", "save", path, title]).0,
+        0,
+        "written over"
+    );
+
+    // A wish goes through the same engine as an agent's calls.
+    let said = home.ok(&[
+        "access",
+        "ask",
+        "type Ada into Name then click Apply",
+        title,
+    ]);
+    app.expect("apply:Ada");
+    assert!(!said.contains("Next:") && !said.contains("[1]"), "{said}");
+
+    home.ok(&["access", "set", "filter", "less-blue"]);
+    home.ok(&["access", "set", "hints", "j"]);
+    assert_ne!(home.run(&["access", "set", "leader", "a"]).0, 0);
+    let status = home.ok(&["access"]);
+    assert!(status.contains("access tools: off") && status.contains("less blue"));
+    assert!(status.contains("j  hints"), "{status}");
+    // The person's settings are their own file; the agents' one is untouched.
+    let config = std::fs::read_to_string(home.0.join("config.json")).unwrap();
+    assert!(!config.contains("filter"));
+    assert!(home.0.join("access.json").exists());
+
+    // Agents are not offered any of it.
+    let mut mcp = Mcp::start(&home);
+    let listed = mcp.rpc("tools/list", json!({})).to_string();
+    assert!(!listed.contains("\"access\""));
+    let reply = mcp.rpc(
+        "tools/call",
+        json!({"name": "access", "arguments": {"set": "on", "to": "on"}}),
+    );
+    assert!(reply["error"].is_object(), "{reply}");
+    assert!(home.ok(&["access"]).contains("access tools: off"));
+    app.assert_not_foreground("the access tools");
 }

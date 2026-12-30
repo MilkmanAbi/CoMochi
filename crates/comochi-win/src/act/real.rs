@@ -85,6 +85,7 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
                 dy,
                 mouseData: data as u32,
                 dwFlags: flags,
+                dwExtraInfo: crate::input::OURS,
                 ..Default::default()
             },
         },
@@ -192,6 +193,7 @@ fn keyboard(key: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
                 wVk: VIRTUAL_KEY(key),
                 wScan: scan,
                 dwFlags: flags,
+                dwExtraInfo: crate::input::OURS,
                 ..Default::default()
             },
         },

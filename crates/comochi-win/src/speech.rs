@@ -2,7 +2,7 @@
 //! is running, so two voices never talk at once.
 
 use windows::core::PCWSTR;
-use windows::Win32::Media::Speech::{ISpVoice, SpVoice};
+use windows::Win32::Media::Speech::{ISpVoice, SpVoice, SPVPRI_ALERT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -56,6 +56,49 @@ impl Voice {
             unsafe {
                 let _ = voice.Speak(PCWSTR(empty.as_ptr()), ASYNC | PURGE, None);
             }
+        }
+    }
+}
+
+/// The voice of the person's own tools. It comes before an agent's: Windows
+/// pauses the other voice while this one speaks. It is used even beside a
+/// screen reader, because the person pressed a key to hear it.
+pub struct Reader {
+    voice: ISpVoice,
+}
+
+impl Reader {
+    pub fn new() -> Result<Reader, String> {
+        let voice: ISpVoice = unsafe { CoCreateInstance(&SpVoice, None, CLSCTX_ALL) }
+            .map_err(|e| format!("no voice: {}", e.message()))?;
+        unsafe {
+            let _ = voice.SetPriority(SPVPRI_ALERT);
+        }
+        Ok(Reader { voice })
+    }
+
+    pub fn say(&self, text: &str) -> Result<(), String> {
+        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        unsafe {
+            self.voice
+                .Speak(PCWSTR(wide.as_ptr()), ASYNC | PURGE | NOT_XML, None)
+        }
+        .map_err(|e| format!("could not speak: {}", e.message()))
+    }
+
+    pub fn hush(&self) {
+        let empty = [0u16];
+        unsafe {
+            let _ = self
+                .voice
+                .Speak(PCWSTR(empty.as_ptr()), ASYNC | PURGE, None);
+        }
+    }
+
+    /// -10 to 10.
+    pub fn speed(&self, speed: i32) {
+        unsafe {
+            let _ = self.voice.SetRate(speed.clamp(-10, 10));
         }
     }
 }
