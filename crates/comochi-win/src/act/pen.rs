@@ -125,7 +125,7 @@ pub fn draw(window: windows::Win32::Foundation::HWND, strokes: &[Vec<Point>]) ->
         if !inside(window, (x, y)) {
             return Err(Refusal::new("outside", "the pen would leave the window"));
         }
-        if !win::belongs_to(win::top_level_at(x, y), window) {
+        if !win::belongs_to(win::about_to_press(x, y), window) {
             return Err(Refusal::new("covered", "another window is over that point"));
         }
     }

@@ -107,7 +107,7 @@ fn play(window: HWND, paths: &[Vec<Point>], hold: Duration) -> Result<(), Refusa
                 "the gesture would leave the window",
             ));
         }
-        if !win::belongs_to(win::top_level_at(start.0, start.1), window) {
+        if !win::belongs_to(win::about_to_press(start.0, start.1), window) {
             return Err(Refusal::new("covered", "another window is over that point"));
         }
     }

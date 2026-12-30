@@ -271,10 +271,9 @@ impl Buddy {
     }
 
     fn hear(&mut self, pulse: Pulse) {
-        let news = pulse.told != self.pulse.told;
-        let words = pulse.words.clone();
+        let news = news_in(&self.pulse, &pulse).map(str::to_string);
         self.pulse = pulse;
-        if news {
+        if let Some(words) = news {
             self.say(&words, None);
         }
     }
@@ -353,13 +352,16 @@ impl Buddy {
         };
         // In steps, so that a pointer moving far away costs no drawing.
         let step = |v: f32| (v * 12.0).round() / 12.0;
-        let pose = pose::pose(
+        let mut pose = pose::pose(
             mood,
             self.since.elapsed().as_secs_f32(),
             t,
             (step(look.0), step(look.1)),
             calm,
         );
+        // Changes too small to see are not worth a picture.
+        let pixel = 1.0 / (550.0 * k);
+        pose.squash = (pose.squash / pixel).round() * pixel;
         let aside = self.aside_until.is_some_and(|t| now < t);
         if self.aside_until.is_some() && !aside {
             self.aside_until = None;
@@ -440,15 +442,23 @@ fn follow(home: &Path, window: isize) {
     let mut client: Option<Client> = None;
     let mut last: Option<Pulse> = None;
     while WINDOW.load(SeqCst) == window {
-        if client.is_none() {
+        let fresh = client.is_none();
+        if fresh {
             client = Client::connect(&pipe, SESSION, Duration::ZERO).ok();
         }
         let answer = client
             .as_mut()
-            .and_then(|c| c.call(method::PULSE, json!({})).ok())
-            .and_then(|r| serde_json::from_str::<Pulse>(&r.joined_text()).ok());
-        let wait = if answer.is_some() { 300 } else { 2000 };
-        if answer.is_none() {
+            .and_then(|c| c.call(method::PULSE, json!({"wait": true})).ok())
+            .and_then(|r| serde_json::from_str::<Pulse>(&r.joined_text()).ok())
+            .map(|pulse| {
+                if fresh {
+                    without_old_words(pulse)
+                } else {
+                    pulse
+                }
+            });
+        let gone = answer.is_none();
+        if gone {
             client = None;
         }
         if answer != last {
@@ -458,8 +468,20 @@ fn follow(home: &Path, window: isize) {
             }
             post(NEWS);
         }
-        std::thread::sleep(Duration::from_millis(wait));
+        // An older daemon does not know the question; do not press it.
+        std::thread::sleep(Duration::from_millis(if gone { 2000 } else { 50 }));
     }
+}
+
+/// The words that were not there before.
+fn news_in<'a>(before: &Pulse, now: &'a Pulse) -> Option<&'a str> {
+    (now.told != before.told && !now.words.is_empty()).then_some(now.words.as_str())
+}
+
+/// What was said before the mochi was listening is not news, and may be private.
+fn without_old_words(mut pulse: Pulse) -> Pulse {
+    pulse.words.clear();
+    pulse
 }
 
 /// Calls the daemon on a thread of its own; it says any problem.
@@ -782,6 +804,25 @@ mod tests {
     fn through(window: HWND) -> bool {
         let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
         style & WS_EX_TRANSPARENT.0 as isize != 0
+    }
+
+    #[test]
+    fn old_answers_do_not_come_back() {
+        let told = |told, words: &str| Pulse {
+            told,
+            words: words.into(),
+            ..Pulse::default()
+        };
+        // Turned on, or connected again, after five things were said.
+        let first = without_old_words(told(5, "your bank balance is"));
+        assert_eq!(news_in(&Pulse::default(), &first), None);
+        assert_eq!(news_in(&first, &told(5, "your bank balance is")), None);
+        assert_eq!(
+            news_in(&first, &told(6, "It is Tuesday.")),
+            Some("It is Tuesday.")
+        );
+        // The daemon went away.
+        assert_eq!(news_in(&told(6, "It is Tuesday."), &Pulse::default()), None);
     }
 
     /// The real window, for a second or two.

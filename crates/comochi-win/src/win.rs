@@ -220,15 +220,18 @@ pub fn belongs_to(other: HWND, window: HWND) -> bool {
 
 /// The top-level window that would receive a click at a screen position.
 pub fn top_level_at(x: i32, y: i32) -> HWND {
-    unsafe {
-        let at = || GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
-        let hit = at();
-        // The mochi on the desktop is never what is meant: it steps aside.
-        if crate::buddy::make_way(hit) {
-            at()
-        } else {
-            hit
-        }
+    unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) }
+}
+
+/// The same just before CoMochi presses there: the mochi on the desktop is never
+/// what is meant, so it steps aside. Not for looking at the person's own clicks,
+/// which may well be meant for it.
+pub fn about_to_press(x: i32, y: i32) -> HWND {
+    let hit = top_level_at(x, y);
+    if crate::buddy::make_way(hit) {
+        top_level_at(x, y)
+    } else {
+        hit
     }
 }
 

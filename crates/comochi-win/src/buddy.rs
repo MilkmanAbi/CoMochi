@@ -53,7 +53,8 @@ mod tests {
         };
         assert_eq!(hit(x, y), mochi, "the mochi is there");
         assert_ne!(hit(r.left + 2, r.top + 2), mochi, "its corner is not");
-        assert_ne!(crate::win::top_level_at(x, y), mochi);
+        assert_eq!(crate::win::top_level_at(x, y), mochi, "looking is no press");
+        assert_ne!(crate::win::about_to_press(x, y), mochi);
         std::thread::sleep(std::time::Duration::from_secs(4));
         assert_eq!(hit(x, y), mochi, "it is back");
     }

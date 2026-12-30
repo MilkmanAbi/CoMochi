@@ -54,6 +54,8 @@ enum Job {
 
 /// An agent counts as at work this long after its last call.
 const STILL_WORKING: Duration = Duration::from_millis(2500);
+/// The longest a `pulse` waits for something to change.
+const PULSE_WAIT: Duration = Duration::from_secs(5);
 
 /// What is going on, for anyone to look at without waiting for the engine.
 #[derive(Clone, Default)]
@@ -150,6 +152,7 @@ fn access(tools: &Access, request: &Request) -> Response {
 fn converse(mut connection: Connection, jobs: &Sender<Job>, tools: Option<&Access>, signs: &Signs) {
     let host = host_of(connection.client_pid());
     let mut sessions = HashSet::new();
+    let mut last_pulse = None;
     loop {
         let request = match connection.receive() {
             Ok(Some(request)) => request,
@@ -160,10 +163,21 @@ fn converse(mut connection: Connection, jobs: &Sender<Job>, tools: Option<&Acces
             }
         };
         if request.method == method::PULSE {
-            let response = match serde_json::to_string(&signs.read()) {
+            // With `wait` the answer comes when something has changed since this
+            // connection's last one, or after a while.
+            let until = Instant::now() + PULSE_WAIT;
+            let mut pulse = signs.read();
+            if request.params["wait"] == true {
+                while last_pulse.as_ref() == Some(&pulse) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(150));
+                    pulse = signs.read();
+                }
+            }
+            let response = match serde_json::to_string(&pulse) {
                 Ok(pulse) => Response::ok(request.id, pulse),
                 Err(e) => Response::error(request.id, e.to_string()),
             };
+            last_pulse = Some(pulse);
             if connection.send(&response).is_err() {
                 break;
             }

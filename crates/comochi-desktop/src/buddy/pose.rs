@@ -305,7 +305,7 @@ pub fn pose(mood: Mood, since: f32, t: f32, look: (f32, f32), calm: bool) -> Pos
 }
 
 /// How long the picture can stay as it is, in milliseconds. Breathing needs few
-/// pictures, so a mochi doing nothing costs next to nothing.
+/// pictures.
 pub fn pace(mood: Mood, t: f32, calm: bool) -> u32 {
     if calm {
         return 1000;
