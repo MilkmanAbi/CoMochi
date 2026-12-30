@@ -46,6 +46,9 @@ pub enum Condition {
     Idle,
     Text(String),
     Gone(u32),
+    /// A control is there and can be used. A descriptor stays unresolved
+    /// until it appears, so `map_refs` leaves this one alone.
+    For(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -360,7 +363,8 @@ impl Step {
                     "idle" => (Condition::Idle, 2),
                     "text" => (Condition::Text(text(2)?), 3),
                     "gone" => (Condition::Gone(reference(2)?), 3),
-                    _ => return Err("wait is idle, text or gone".into()),
+                    "for" => (Condition::For(reference(2)?), 3),
+                    _ => return Err("wait is idle, text, gone or for".into()),
                 };
                 Step::Wait {
                     condition,
@@ -628,6 +632,25 @@ pub(crate) fn tokens(text: &str) -> Vec<String> {
         out.push(word);
     }
     out
+}
+
+/// Whether a step is optional (`try click "Accept"`), and the step itself.
+/// An optional step that finds nothing to act on is skipped, so one batch can
+/// deal with a banner that may or may not be there.
+pub fn optional(value: &Value) -> (bool, Value) {
+    match value {
+        Value::String(text) => {
+            let (first, rest) = split_word(text);
+            if first.eq_ignore_ascii_case("try") {
+                return (true, json!(rest));
+            }
+        }
+        Value::Array(list) if list.first().and_then(Value::as_str) == Some("try") => {
+            return (true, Value::Array(list[1..].to_vec()));
+        }
+        _ => {}
+    }
+    (false, value.clone())
 }
 
 /// The first word, kept whole if quoted, and what follows it.

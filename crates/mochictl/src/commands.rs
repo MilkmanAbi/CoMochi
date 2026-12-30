@@ -61,6 +61,9 @@ pub enum Command {
         program: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+        /// Print what is in the new window too (put it before the program)
+        #[arg(long)]
+        follow: bool,
     },
     /// Read a window as text
     State {
@@ -81,6 +84,10 @@ pub enum Command {
         /// Roughly how many tokens to print
         #[arg(long)]
         budget: Option<u32>,
+        /// Answer when something changes (with --q: when that text is there),
+        /// or after this many seconds (up to 60)
+        #[arg(long)]
+        wait: Option<u64>,
     },
     /// Take a picture of a window and print the file's path
     Look {
@@ -115,6 +122,9 @@ pub enum Command {
         /// Seconds the batch may run before later steps are left undone
         #[arg(long, default_value_t = CLI_LIMIT)]
         limit: u64,
+        /// If a window opens, print what is in it too
+        #[arg(long)]
+        follow: bool,
     },
     /// Click an element (ref) or a pixel of the last picture (@x,y)
     Click {
@@ -320,11 +330,16 @@ impl Command {
                     ("args", (!args.is_empty()).then(|| json!(args))),
                 ]),
             ),
-            Command::Open { program, args } => plan(
+            Command::Open {
+                program,
+                args,
+                follow,
+            } => plan(
                 method::APPS,
                 given(vec![
                     ("open", Some(json!(program))),
                     ("args", (!args.is_empty()).then(|| json!(args))),
+                    ("follow", on(*follow)),
                 ]),
             ),
             Command::State {
@@ -334,6 +349,7 @@ impl Command {
                 at,
                 tabs,
                 budget,
+                wait,
             } => plan(
                 method::STATE,
                 given(vec![
@@ -343,6 +359,7 @@ impl Command {
                     ("at", at.map(Value::from)),
                     ("tabs", on(*tabs)),
                     ("budget", budget.map(Value::from)),
+                    ("wait", wait.map(Value::from)),
                 ]),
             ),
             Command::Look {
@@ -368,6 +385,7 @@ impl Command {
                 steps_json,
                 obs,
                 limit,
+                follow,
             } => {
                 let steps = match (steps.is_empty(), steps_json) {
                     (false, None) => json!(steps),
@@ -382,6 +400,7 @@ impl Command {
                         ("steps", Some(steps)),
                         ("obs", obs.clone().map(Value::from)),
                         ("limit", Some(json!(limit))),
+                        ("follow", on(*follow)),
                     ]),
                 )
             }

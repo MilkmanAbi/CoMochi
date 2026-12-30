@@ -32,7 +32,7 @@ impl Engine {
         (enabled, self.platform.popups(window))
     }
 
-    fn read(&mut self, window: WindowId) -> Result<(Signature, Reading), String> {
+    pub(super) fn read(&mut self, window: WindowId) -> Result<(Signature, Reading), String> {
         // Taken before the read: a change during it is noticed afterwards.
         let signature = self.signature(window);
         let reading = self

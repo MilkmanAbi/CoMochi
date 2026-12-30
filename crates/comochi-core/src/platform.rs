@@ -304,6 +304,11 @@ pub trait Platform {
         false
     }
     fn watch(&mut self, pid: u32) -> Box<dyn Watch>;
+    /// A number that grows whenever this process's windows change, for cheap
+    /// waiting. `None` when it cannot be told; the caller then reads instead.
+    fn activity(&mut self, _pid: u32) -> Option<u64> {
+        None
+    }
     fn guard(&mut self, id: WindowId) -> Box<dyn Guard>;
     /// A guard against windows that do not exist yet, around a program launch.
     fn guard_new_windows(&mut self) -> Box<dyn Guard>;

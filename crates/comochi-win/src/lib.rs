@@ -10,6 +10,7 @@
 //! | [`input`] | Notices the person's own mouse and keyboard, and the stop key |
 //! | [`banner`] | The on-screen notice |
 //! | [`settle`] | Waits until an app stops changing |
+//! | [`pulse`] | Counts an app's changes, for waiting without reading |
 //! | [`capture`] | Pixels of one window |
 //! | [`power`] | Keeping the machine awake |
 //! | [`dialog`] | Questions for the person |
@@ -40,6 +41,7 @@ pub mod platform;
 pub mod power;
 pub mod presenter;
 pub mod process;
+pub mod pulse;
 pub mod session;
 pub mod settle;
 pub mod sound;

@@ -83,6 +83,18 @@ const SETTLE_LAST: Settle = Settle {
     maximum: Duration::from_millis(2000),
 };
 
+/// Between two `set` steps: a value is in place when the call returns, and
+/// nothing in between depends on the app's reaction. The last `set` of a run
+/// settles as usual, before anything reads or presses.
+const SETTLE_SKIP: Settle = Settle {
+    minimum: Duration::ZERO,
+    gap: Duration::ZERO,
+    maximum: Duration::ZERO,
+};
+/// Why an optional (`try`) step may be passed over: there was nothing to act
+/// on. Anything else still stops the batch.
+const SKIPPABLE: [&str; 3] = ["not_found", "disabled", "no_area"];
+
 /// Whether a point lies on any of these rectangles.
 fn on(surfaces: &[crate::Rect], (x, y): Point) -> bool {
     surfaces
@@ -135,6 +147,8 @@ struct Batch<'a> {
     limit: Duration,
     /// The batch's descriptors, by `FIND_BASE + index`.
     finds: Vec<Find>,
+    /// The latest read still describes the window: only values were set since.
+    fresh: bool,
 }
 
 impl Batch<'_> {
@@ -276,13 +290,16 @@ impl Engine {
         // their step: what they name may appear only after earlier steps.
         let mut finds: Vec<Find> = Vec::new();
         let mut parsed = Vec::with_capacity(steps.len());
+        let mut optional = Vec::with_capacity(steps.len());
         for (i, s) in steps.iter().enumerate() {
+            let (may_skip, s) = crate::steps::optional(s);
+            optional.push(may_skip);
             let mut hold = |f: &Find| {
                 finds.push(f.clone());
                 Ok(FIND_BASE + (finds.len() - 1) as u32)
             };
             parsed
-                .push(Step::parse_with(s, &mut hold).map_err(|e| format!("step {}: {e}", i + 1))?);
+                .push(Step::parse_with(&s, &mut hold).map_err(|e| format!("step {}: {e}", i + 1))?);
         }
         let baseline = self
             .session(&call.session)
@@ -304,9 +321,6 @@ impl Engine {
             if params["obs"].is_null() {
                 observe = "none";
             }
-            if !finds.is_empty() {
-                self.refresh(&call.session, number, info.id)?;
-            }
         }
         let behaviour = behaviour::of(self.mode());
         let only_waiting = parsed.iter().all(|s| matches!(s, Step::Wait { .. }));
@@ -316,6 +330,9 @@ impl Engine {
                 return Err(super::control::IN_USE.into());
             }
         }
+        let follow = super::flag(&params["follow"]).unwrap_or(false);
+        let windows_before: Vec<WindowId> = self.platform.windows().iter().map(|w| w.id).collect();
+
         // With a recent read, refs are verified one by one as they are used.
         if baseline.is_none() {
             self.refresh(&call.session, number, info.id)?;
@@ -335,6 +352,7 @@ impl Engine {
             start: Instant::now(),
             limit,
             finds,
+            fresh: baseline.is_none(),
         };
         let mut rungs: Vec<String> = Vec::new();
         let mut failure = None;
@@ -364,13 +382,16 @@ impl Engine {
                     break;
                 }
             }
+            let value_only = matches!(step, Step::Set { .. });
             let settle = if i + 1 == parsed.len() {
                 SETTLE_LAST
+            } else if value_only && matches!(parsed[i + 1], Step::Set { .. }) {
+                SETTLE_SKIP
             } else {
                 SETTLE_BETWEEN
             };
             let found;
-            let step = match self.resolve_finds(&batch, step) {
+            let step = match self.resolve_finds(&mut batch, step) {
                 Ok(Some(s)) => {
                     found = s;
                     &found
@@ -389,11 +410,16 @@ impl Engine {
                         rungs.push("waited".into());
                         continue;
                     }
+                    if optional[i] && SKIPPABLE.iter().any(|c| why.starts_with(c)) {
+                        rungs.push("skipped".into());
+                        continue;
+                    }
                     failure = Some((i, describe(step, &batch.finds), why));
                     break;
                 }
             };
             let result = self.step(&mut batch, step, settle);
+            batch.fresh &= value_only;
             let (rung, ok) = match &result {
                 Ok(rung) => (rung.as_str(), true),
                 Err(r) => (r.code, false),
@@ -403,6 +429,9 @@ impl Engine {
             }
             match result {
                 Ok(rung) => rungs.push(rung),
+                Err(r) if optional[i] && SKIPPABLE.contains(&r.code) => {
+                    rungs.push("skipped".into());
+                }
                 Err(r) => {
                     // These already read as complete sentences.
                     let message = if matches!(r.code, "ref" | "stopped" | "paused") {
@@ -456,15 +485,65 @@ impl Engine {
             }
             Some(_) => {}
         }
+        if !only_waiting {
+            let opened = self.opened_since(call, &windows_before, follow);
+            text.push_str(&opened);
+        }
         Ok(Reply {
             ok: failure.is_none(),
             content: vec![Content::text(text)],
         })
     }
 
+    /// Windows that appeared while steps ran, so the caller need not list them
+    /// again; with `follow`, also what is in the first of them.
+    pub(super) fn opened_since(
+        &mut self,
+        call: &Call,
+        before: &[WindowId],
+        follow: bool,
+    ) -> String {
+        let new: Vec<WindowInfo> = self
+            .platform
+            .windows()
+            .into_iter()
+            .filter(|w| !before.contains(&w.id) && self.hidden(call, w).is_none())
+            .take(4)
+            .collect();
+        let mut text = String::new();
+        for (i, info) in new.iter().enumerate() {
+            text.push_str(&format!("\nopened {}", self.describe(call, info)));
+            if follow && i == 0 {
+                text.push_str(&self.follow(call, info));
+            }
+        }
+        text
+    }
+
+    /// What is in a window the caller has just been told about, on new lines.
+    /// Reading it is subject to the same rules as `state`.
+    pub(super) fn follow(&mut self, call: &Call, info: &WindowInfo) -> String {
+        if self.allow(call, &info.app, info.pid, Tier::View).is_err() {
+            return String::new();
+        }
+        let number = self.windows.number(info.id);
+        // A new window often fills itself in a moment after it appears.
+        self.platform
+            .watch(info.pid)
+            .settle(SETTLE_LAST, &mut || {});
+        match self.observe(&call.session, number, info, &Query::default()) {
+            Ok(state) => format!("\n{state}"),
+            Err(_) => String::new(),
+        }
+    }
+
     /// The step with its descriptors turned into refs, read from the window
     /// as it is now; `None` when it has none.
-    fn resolve_finds(&mut self, batch: &Batch<'_>, step: &Step) -> Result<Option<Step>, String> {
+    fn resolve_finds(
+        &mut self,
+        batch: &mut Batch<'_>,
+        step: &Step,
+    ) -> Result<Option<Step>, String> {
         let mut any = false;
         let _ = step.map_refs(&mut |r| {
             any |= r >= FIND_BASE;
@@ -473,7 +552,26 @@ impl Engine {
         if !any {
             return Ok(None);
         }
+        if batch.fresh {
+            // Filling in a form: the controls are the ones just read. The step
+            // itself still checks the one it uses is what it was.
+            let known = self.signature(batch.info.id);
+            let session = self.session(&batch.call.session);
+            let same = session
+                .views
+                .get(&batch.number)
+                .is_some_and(|v| v.signature == known);
+            let lines = session.memory.lines(batch.number);
+            let resolved = step.map_refs(&mut |r| match r.checked_sub(FIND_BASE) {
+                Some(i) => find::resolve(lines, &batch.finds[i as usize], find::Match::Whole),
+                None => Ok(r),
+            });
+            if let (true, Ok(step)) = (same, resolved) {
+                return Ok(Some(step));
+            }
+        }
         self.refresh(&batch.call.session, batch.number, batch.info.id)?;
+        batch.fresh = true;
         let lines = self.session(&batch.call.session).memory.lines(batch.number);
         step.map_refs(&mut |r| match r.checked_sub(FIND_BASE) {
             Some(i) => find::resolve(lines, &batch.finds[i as usize], find::Match::Whole),
@@ -909,6 +1007,19 @@ impl Engine {
             let met = match condition {
                 Condition::Text(t) => memory.contains_text(batch.number, t),
                 Condition::Gone(r) => memory.line(batch.number, *r).is_none_or(|l| l.hidden),
+                Condition::For(r) => {
+                    let r = match r.checked_sub(FIND_BASE) {
+                        Some(i) => find::resolve(
+                            memory.lines(batch.number),
+                            &batch.finds[i as usize],
+                            find::Match::Whole,
+                        )
+                        .ok(),
+                        None => Some(*r),
+                    };
+                    r.and_then(|r| memory.line(batch.number, r))
+                        .is_some_and(|l| !l.hidden && find::usable(l))
+                }
                 Condition::Idle => true,
             };
             if met {

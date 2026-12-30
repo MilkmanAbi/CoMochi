@@ -169,6 +169,27 @@ impl Memory {
         w.current = render::lines(&compact(root, &wide), &mut w.refs);
     }
 
+    /// Like [`Memory::refresh`]; also a number that stands for what an
+    /// observation would show, to compare with [`Memory::print_of`].
+    pub fn refresh_print(&mut self, window: u64, root: &Node) -> u64 {
+        let w = self.windows.entry(window).or_default();
+        let now = print(&render::lines(
+            &compact(root, &Options::default()),
+            &mut w.refs,
+        ));
+        self.refresh(window, root);
+        now
+    }
+
+    /// The same number for a version still held.
+    pub fn print_of(&self, window: u64, version: &str) -> Option<u64> {
+        let w = self.windows.get(&window)?;
+        w.history
+            .iter()
+            .find(|s| s.id == version)
+            .map(|s| print(&s.lines))
+    }
+
     /// Expected Tab presses from the focused element to `r`, negative for
     /// Shift+Tab, by the order of Tab-reachable elements in the tree. An
     /// estimate: apps can order Tab differently.
@@ -261,6 +282,16 @@ impl Memory {
         }
         observation
     }
+}
+
+/// Stands for what these lines say; differs when that does.
+fn print(lines: &[Line]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for line in lines {
+        (line.r, &line.body, line.hidden).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn focus_note(lines: &[Line]) -> String {

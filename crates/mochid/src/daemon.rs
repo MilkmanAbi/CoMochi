@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_secs(1);
 const GUIDE_TICK: Duration = Duration::from_millis(100);
+const WAIT_TICK: Duration = Duration::from_millis(25);
 /// With no client and nothing held, the daemon leaves after this long.
 const IDLE_EXIT: Duration = Duration::from_secs(30 * 60);
 
@@ -156,13 +157,17 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
         std::thread::spawn(move || listen(listener, send, open));
     }
 
+    // Callers waiting for a window to change. They hold up nobody else.
+    let mut waiting: Vec<(Box<comochi_core::engine::Waiting>, Sender<Response>)> = Vec::new();
     let mut last_use = Instant::now();
     let mut last_tick = Instant::now();
     // A worker never touches the machine's power settings.
     let mut watching = role == Role::Worker;
     loop {
         // A guide on screen is watched closely; everything else once a second.
-        let wake = if engine.guide_running() {
+        let wake = if !waiting.is_empty() {
+            WAIT_TICK
+        } else if engine.guide_running() {
             GUIDE_TICK
         } else {
             TICK
@@ -187,12 +192,24 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
                     if role == Role::Main {
                         engine.introduce(&request.session, host);
                     }
-                    engine.handle(&request)
+                    match engine.begin_wait(&request) {
+                        Some(Ok(wait)) => Err(Box::new(wait)),
+                        Some(Err(response)) => Ok(response),
+                        None => Ok(engine.handle(&request)),
+                    }
                 }))
                 .unwrap_or_else(|_| {
-                    Response::error(request.id, "internal error; see the daemon log")
+                    Ok(Response::error(
+                        request.id,
+                        "internal error; see the daemon log",
+                    ))
                 });
-                let _ = reply.send(response);
+                match response {
+                    Ok(response) => {
+                        let _ = reply.send(response);
+                    }
+                    Err(wait) => waiting.push((wait, reply)),
+                }
                 watch_power(&home, &mut watching);
             }
             Ok(Job::Closed { sessions }) => {
@@ -206,6 +223,22 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
         if engine.guide_running() {
             engine.drive_guide();
         }
+        waiting.retain_mut(|(wait, reply)| {
+            last_use = Instant::now();
+            let polled = catch_unwind(AssertUnwindSafe(|| engine.poll_wait(wait)));
+            match polled.unwrap_or_else(|_| {
+                Some(Response::error(
+                    wait.id(),
+                    "internal error; see the daemon log",
+                ))
+            }) {
+                Some(response) => {
+                    let _ = reply.send(response);
+                    false
+                }
+                None => true,
+            }
+        });
         if last_tick.elapsed() >= TICK {
             engine.tick();
             last_tick = Instant::now();

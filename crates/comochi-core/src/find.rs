@@ -138,7 +138,7 @@ fn loose(text: &str) -> String {
         .to_lowercase()
 }
 
-fn usable(line: &Line) -> bool {
+pub(crate) fn usable(line: &Line) -> bool {
     !line.node.flags.has(crate::model::Flags::DISABLED) && !line.node.rect.is_empty()
 }
 

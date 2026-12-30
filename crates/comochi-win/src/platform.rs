@@ -236,6 +236,9 @@ impl Platform for WindowsPlatform {
     fn watch(&mut self, pid: u32) -> Box<dyn Watch> {
         Box::new(settle::Watch::new(pid))
     }
+    fn activity(&mut self, pid: u32) -> Option<u64> {
+        crate::pulse::count(pid)
+    }
     fn guard(&mut self, id: WindowId) -> Box<dyn Guard> {
         Box::new(focus::Guard::new(win::handle(id)))
     }

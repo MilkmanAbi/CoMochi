@@ -20,7 +20,7 @@ pub(super) fn short_app(app: &str) -> &str {
 
 impl Engine {
     /// The rule that hides an app from this session altogether, if any.
-    fn hidden(&self, call: &Call, info: &WindowInfo) -> Option<&'static str> {
+    pub(super) fn hidden(&self, call: &Call, info: &WindowInfo) -> Option<&'static str> {
         let session = self.sessions.get(&call.session);
         let caller = Caller {
             session: &call.session,
@@ -36,7 +36,7 @@ impl Engine {
         Policy::blocked(&caller, &info.app, Some(info.pid))
     }
 
-    fn describe(&mut self, call: &Call, info: &WindowInfo) -> String {
+    pub(super) fn describe(&mut self, call: &Call, info: &WindowInfo) -> String {
         let number = self.windows.number(info.id);
         let app = short_app(&info.app);
         if self.hidden(call, info).is_some() {
@@ -58,7 +58,8 @@ impl Engine {
                     .ok_or("args is a list of strings")?,
                 _ => return Err("args is a list of strings".into()),
             };
-            return self.open(call, target, &args);
+            let follow = super::flag(&params["follow"]).unwrap_or(false);
+            return self.open(call, target, &args, follow);
         } else if !params["args"].is_null() {
             return Err("args go with open".into());
         }
@@ -89,7 +90,13 @@ impl Engine {
         Ok(Reply::text(lines.join("\n")))
     }
 
-    fn open(&mut self, call: &Call, target: &str, args: &[String]) -> Result<Reply, String> {
+    fn open(
+        &mut self,
+        call: &Call,
+        target: &str,
+        args: &[String],
+        follow: bool,
+    ) -> Result<Reply, String> {
         let program = program(target)?;
         let app = normalize(&program);
         self.allow(call, &app, 0, Tier::Full)?;
@@ -172,7 +179,11 @@ impl Engine {
                 short_app(&app)
             ));
         }
-        Ok(Reply::text(lines.join("\n")))
+        let mut text = lines.join("\n");
+        if follow {
+            text.push_str(&self.follow(call, &new[0]));
+        }
+        Ok(Reply::text(text))
     }
 }
 

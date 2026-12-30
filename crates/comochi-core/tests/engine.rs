@@ -56,6 +56,15 @@ struct World {
     worker: bool,
     /// Apps that run on the person's desktop, seen from the separate one.
     elsewhere: Vec<String>,
+    /// Times a window was read.
+    reads: u32,
+    /// Pressing Apply opens another window.
+    opens: bool,
+    opened: bool,
+    /// The Apply button is not there.
+    no_apply: bool,
+    /// Grows when a test changes the window behind the engine's back.
+    activity: u64,
 }
 
 impl Default for World {
@@ -89,6 +98,11 @@ impl Default for World {
             busy: false,
             worker: false,
             elsewhere: Vec::new(),
+            reads: 0,
+            opens: false,
+            opened: false,
+            no_apply: false,
+            activity: 0,
         }
     }
 }
@@ -103,6 +117,7 @@ impl Screen {
             FORM => (100, "form.exe", "Form"),
             OTHER => (200, "other.exe", "Other work"),
             30 => (300, "cmd.exe", "secret title"),
+            40 if self.0.borrow().opened => (100, "form.exe", "Results"),
             _ => return None,
         };
         Some(WindowInfo {
@@ -154,7 +169,10 @@ impl Elements for Controls {
     fn press(&self, handle: u32, rules: InputRules) -> Acted {
         if handle == 1 {
             let value = self.0.borrow().value.clone();
-            self.0.borrow_mut().status = format!("applied {value}");
+            let mut w = self.0.borrow_mut();
+            w.status = format!("applied {value}");
+            w.opened = w.opens;
+            drop(w);
         }
         acted(&self.0, format!("press {handle}"), rules)
     }
@@ -241,7 +259,7 @@ impl Drop for Controlling {
 
 impl Platform for Screen {
     fn windows(&mut self) -> Vec<WindowInfo> {
-        [FORM, OTHER, 30]
+        [FORM, OTHER, 30, 40]
             .into_iter()
             .filter_map(|id| self.info(id))
             .collect()
@@ -256,6 +274,7 @@ impl Platform for Screen {
         (x >= 0 && y >= 0 && x < 400 && y < 300).then_some(FORM)
     }
     fn read(&mut self, _: WindowId) -> Result<Reading, String> {
+        self.0.borrow_mut().reads += 1;
         let w = self.0.borrow();
         let part = |role, name: &str, handle: u32, actions| Node {
             role,
@@ -283,6 +302,9 @@ impl Platform for Screen {
             },
             part(Role::Text, &w.status, 2, Actions::default()),
         ];
+        if w.no_apply {
+            root.children.remove(1);
+        }
         Ok(Reading {
             root,
             elements: Box::new(Controls(self.0.clone())),
@@ -343,6 +365,9 @@ impl Platform for Screen {
     }
     fn watch(&mut self, _: u32) -> Box<dyn Watch> {
         Box::new(Still)
+    }
+    fn activity(&mut self, _: u32) -> Option<u64> {
+        Some(self.0.borrow().activity)
     }
     fn guard(&mut self, id: WindowId) -> Box<dyn Guard> {
         self.0.borrow_mut().log.push(format!("guard {id}"));
@@ -1767,4 +1792,165 @@ fn with_no_settings_everything_but_the_never_list_is_open() {
     // The never list holds.
     rig.fails("apps", json!({"open": "mochid"}), "off limits");
     rig.fails("apps", json!({"open": "consent"}), "off limits");
+}
+
+#[test]
+fn filling_in_a_form_by_name_reads_the_window_once() {
+    let mut rig = Rig::new("fill", json!({}));
+    rig.ok("apps", json!({}));
+    let steps = json!([
+        "set edit:Name 'a'",
+        "set edit:Name 'b'",
+        "set edit:Name 'c'"
+    ]);
+    rig.ok("act", json!({"w": 1, "steps": steps}));
+    assert_eq!(rig.world.borrow().value, "c");
+    assert_eq!(rig.world.borrow().reads, 1);
+    // Pressing something can change anything, so names after it are read anew.
+    rig.world.borrow_mut().reads = 0;
+    let steps = json!(["set edit:Name 'a'", "click Apply", "set edit:Name 'b'"]);
+    rig.ok("act", json!({"w": 1, "steps": steps, "obs": "none"}));
+    assert_eq!(rig.world.borrow().reads, 2);
+}
+
+#[test]
+fn optional_steps_are_skipped_only_when_there_is_nothing_to_act_on() {
+    let mut rig = Rig::new("try", json!({}));
+    rig.read_form();
+    let steps = json!(["try click 'Accept all'", "set edit:Name 'x'"]);
+    let text = rig.ok("act", json!({"w": 1, "steps": steps}));
+    assert!(text.starts_with("ok 2/2 skipped,mock"), "{text}");
+    // The same step, not optional, stops the batch.
+    rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["click 'Accept all'", "set edit:Name 'y'"]}),
+        "not_found",
+    );
+    assert_eq!(rig.world.borrow().value, "x");
+    // A name that almost fits is not quietly passed over as someone else.
+    let text = rig.ok("act", json!({"w": 1, "steps": [["try", "click", "Appl"]]}));
+    assert!(text.contains("skipped"), "{text}");
+    assert!(!rig.log().iter().any(|l| l.starts_with("press")));
+    // Stopping still stops.
+    rig.world.borrow_mut().stop_during_next = true;
+    let steps = json!(["click Apply", "try click Apply"]);
+    let text = rig.fails("act", json!({"w": 1, "steps": steps}), "stopped");
+    assert!(text.starts_with("fail 2/2"), "{text}");
+}
+
+#[test]
+fn waiting_for_a_control_ends_when_it_can_be_used() {
+    let mut rig = Rig::new("for", json!({}));
+    rig.read_form();
+    rig.ok("act", json!({"w": 1, "steps": ["wait for button:Apply 1"]}));
+    rig.world.borrow_mut().no_apply = true;
+    rig.fails(
+        "act",
+        json!({"w": 1, "steps": ["wait for button:Apply 1"]}),
+        "timeout",
+    );
+}
+
+#[test]
+fn a_window_that_opens_is_named_and_with_follow_read() {
+    let mut rig = Rig::new("follow", json!({}));
+    rig.read_form();
+    rig.world.borrow_mut().opens = true;
+    let text = rig.ok("act", json!({"w": 1, "steps": ["click Apply"]}));
+    assert!(text.contains("\nopened w"), "{text}");
+    assert!(text.contains("\"Results\""), "{text}");
+    assert_eq!(text.matches("edit \"Name\"").count(), 0, "{text}");
+
+    rig.world.borrow_mut().opened = false;
+    let text = rig.ok(
+        "act",
+        json!({"w": 1, "steps": ["click Apply"], "follow": true}),
+    );
+    assert!(text.contains("edit \"Name\""), "{text}");
+}
+
+impl Rig {
+    /// Starts a waiting `state`, as the daemon does.
+    fn wait(&mut self, params: Value) -> comochi_core::engine::Waiting {
+        self.next += 1;
+        let request = Request {
+            id: self.next,
+            session: "a".into(),
+            method: "state".into(),
+            params,
+        };
+        match self.engine.begin_wait(&request) {
+            Some(Ok(wait)) => wait,
+            Some(Err(e)) => panic!("{}", e.joined_text()),
+            None => panic!("not a waiting call"),
+        }
+    }
+
+    /// Polls until there is an answer, for up to three seconds.
+    fn answer(&mut self, wait: &mut comochi_core::engine::Waiting) -> Response {
+        for _ in 0..300 {
+            if let Some(response) = self.engine.poll_wait(wait) {
+                return response;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no answer");
+    }
+}
+
+#[test]
+fn waiting_for_a_change_answers_with_it_and_holds_up_nobody() {
+    let mut rig = Rig::new("wait", json!({}));
+    rig.read_form();
+    let mut wait = rig.wait(json!({"w": 1, "wait": 20}));
+    assert!(rig.engine.poll_wait(&mut wait).is_none());
+    // Others are served meanwhile, and nothing is read while nothing happens.
+    rig.call_as("b", "apps", json!({}));
+    let reads = rig.world.borrow().reads;
+    for _ in 0..20 {
+        assert!(rig.engine.poll_wait(&mut wait).is_none());
+    }
+    assert_eq!(rig.world.borrow().reads, reads);
+    {
+        let mut w = rig.world.borrow_mut();
+        w.status = "3 new messages".into();
+        w.activity += 1;
+    }
+    let text = rig.answer(&mut wait).joined_text();
+    assert!(text.contains("~ 3 text \"3 new messages\""), "{text}");
+
+    // A change from before the call, that the caller has not seen, counts.
+    rig.world.borrow_mut().status = "changed meanwhile".into();
+    let mut wait = rig.wait(json!({"w": 1, "wait": 20}));
+    let text = rig.answer(&mut wait).joined_text();
+    assert!(text.contains("changed meanwhile"), "{text}");
+}
+
+#[test]
+fn waiting_ends_with_the_text_the_time_or_a_refusal() {
+    let mut rig = Rig::new("wait-end", json!({}));
+    rig.read_form();
+    let mut wait = rig.wait(json!({"w": 1, "wait": 1, "q": "Saved"}));
+    let response = rig.answer(&mut wait);
+    assert!(response.ok, "{}", response.joined_text());
+    assert!(response.joined_text().contains("nothing here contains"));
+
+    let mut wait = rig.wait(json!({"w": 1, "wait": 20, "q": "Saved"}));
+    rig.world.borrow_mut().status = "Saved to disk".into();
+    rig.world.borrow_mut().activity += 1;
+    assert!(rig
+        .answer(&mut wait)
+        .joined_text()
+        .contains("Saved to disk"));
+
+    // The person takes the app away while the agent waits.
+    let mut wait = rig.wait(json!({"w": 1, "wait": 20}));
+    std::fs::write(
+        rig.home.join("policy.json"),
+        r#"{"apps": {"form.exe": "deny"}}"#,
+    )
+    .unwrap();
+    rig.world.borrow_mut().activity += 1;
+    let response = rig.answer(&mut wait);
+    assert!(!response.ok && response.joined_text().contains("denied"));
 }

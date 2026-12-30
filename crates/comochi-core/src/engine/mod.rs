@@ -8,6 +8,7 @@
 //! | `act.rs` | `act` |
 //! | `control.rs` | `mode`, `awake`, `status`, `hello`, `desktop` |
 //! | `assist.rs` | `assist` |
+//! | `waiting.rs` | `state` with `wait` |
 //! | `notify.rs` | `notify`, and CoMochi's own notices |
 
 mod act;
@@ -17,6 +18,7 @@ mod control;
 mod guide;
 mod notify;
 mod observe;
+mod waiting;
 
 use crate::approval::{Approvals, Prompt};
 use crate::audit::{self, Entry};
@@ -33,6 +35,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub use waiting::Waiting;
 
 /// Old sessions are dropped beyond this many.
 const MAX_SESSIONS: usize = 64;

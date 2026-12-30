@@ -14,12 +14,12 @@ thread_local! {
     static EVENTS: Cell<u32> = const { Cell::new(0) };
 }
 
-const OBJID_CARET: i32 = -8;
-const OBJID_CURSOR: i32 = -9;
+pub(crate) const OBJID_CARET: i32 = -8;
+pub(crate) const OBJID_CURSOR: i32 = -9;
 
 /// Menus and dialogs; object create/destroy/show/hide/reorder/focus/selection
 /// and state; name; value. Location changes are left out: they never stop.
-const RANGES: [(u32, u32); 4] = [
+pub(crate) const RANGES: [(u32, u32); 4] = [
     (0x0004, 0x0011),
     (0x8000, 0x800A),
     (0x800C, 0x800C),
