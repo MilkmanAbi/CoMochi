@@ -100,13 +100,13 @@ mochictl access set dictation offline
 ```
 
 Offline, say "full stop", "comma", "question mark", "new line" or "scratch that"
-on their own, after a short pause. It ends when you say "stop dictation", press
+on their own, after a short pause ("scratch that" is Ctrl+Z). It ends when you say "stop dictation", press
 the shortcut, go to another window, or say nothing for 20 seconds. CoMochi keeps
 neither the sound nor the text. Password fields are refused.
 
 ## Talking to an assistant
 
-`E` listens to a question, passes it to an AI, and reads the answer aloud. It can
+`E` listens to a question (`Q` or the shortcut closes the microphone), passes it to an AI, and reads the answer aloud. It can
 look at your windows and use them: "what is this window for", "fill in my name and
 tell me what is missing", then "yes, go on". Typing or saying "ask" first does the
 same from `A` and `K`. It ticks quietly while it works, and `Q` stops it at once,
@@ -129,9 +129,10 @@ mochictl access set assistant none
 - **`local`** finds Ollama, LM Studio or llama.cpp as `mochictl run` does, and
   nothing leaves the computer. It does not remember the question before.
 
-Either one is an agent like any other: your limits on apps, its mode and the
-questions before risky steps all hold. The question itself is recognised offline,
-so it may be misheard; it is read back to you first.
+Either one gets the two plain tools, `screen` and `do`, which ask you before
+pressing anything that sends, deletes or pays. Pressing Enter does not ask. Your
+limits on apps and the agents' mode hold too. The question itself is recognised offline,
+so it may be misheard. It is read back to you as it is sent; `Q` cancels.
 
 ## Colours
 
@@ -181,7 +182,8 @@ Windows voice typing, and an assistant that is not local.
 Tested by program: sounds land in the right ear at the right pitch, one switch
 reaches every control, keys are given back, offline recognition of recorded
 sentences spoken by a computer voice, reading and letters on the test app and
-Calculator, every installed voice can be chosen, a typed two-question conversation
+Calculator, every installed voice can be chosen, dictation commands by five
+computer voices (53 of 55 right, and none of 30 ordinary phrases taken for one), a typed two-question conversation
 with Claude about the test app (5 and 7 seconds an answer).
 
 **Not tried yet**: a person using it with a microphone, headphones, a real

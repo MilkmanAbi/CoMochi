@@ -98,24 +98,45 @@ pub enum Dictated {
     Stop,
 }
 
-/// Said on their own, these are not text.
-pub fn dictated(said: &str) -> Option<Dictated> {
-    let said = said.trim();
-    let plain = said
-        .trim_end_matches(['.', ',', '?', '!'])
-        .to_ascii_lowercase();
-    Some(match plain.as_str() {
-        "" => return None,
-        "full stop" | "period" => Dictated::Sign("."),
-        "comma" => Dictated::Sign(","),
-        "question mark" => Dictated::Sign("?"),
-        "exclamation mark" => Dictated::Sign("!"),
-        // Enter by itself would send the message in many chats.
-        "new line" => Dictated::Press("shift+enter"),
-        "scratch that" | "undo that" => Dictated::Press("ctrl+z"),
-        "stop dictation" | "stop listening" => Dictated::Stop,
-        _ => Dictated::Write(said.to_string()),
-    })
+/// Said on their own, these are not text. The recogniser is told to listen for
+/// them, and writes some as the sign itself.
+pub const DICTATED: [(&str, Dictated); 11] = [
+    ("full stop", Dictated::Sign(".")),
+    ("period", Dictated::Sign(".")),
+    ("comma", Dictated::Sign(",")),
+    ("question mark", Dictated::Sign("?")),
+    ("exclamation mark", Dictated::Sign("!")),
+    // Enter by itself would send the message in many chats.
+    ("new line", Dictated::Press("shift+enter")),
+    ("new paragraph", Dictated::Press("shift+enter")),
+    ("scratch that", Dictated::Press("ctrl+z")),
+    ("undo that", Dictated::Press("ctrl+z")),
+    ("stop dictation", Dictated::Stop),
+    ("stop listening", Dictated::Stop),
+];
+
+/// What a dictated sentence asks for, in order.
+pub fn dictated(said: &str) -> Vec<Dictated> {
+    let mut parts = Vec::new();
+    // A new line in the middle is a key too, never an Enter that sends.
+    for (i, line) in said.trim_matches([' ', '\r']).split('\n').enumerate() {
+        if i > 0 {
+            parts.push(Dictated::Press("shift+enter"));
+        }
+        let line = line.trim();
+        let plain = line
+            .trim_end_matches(['.', ',', '?', '!'])
+            .to_ascii_lowercase();
+        let known = DICTATED.iter().find(|(words, what)| {
+            *words == plain || matches!(what, Dictated::Sign(sign) if *sign == line)
+        });
+        if let Some((_, what)) = known {
+            parts.push(what.clone());
+        } else if !line.is_empty() {
+            parts.push(Dictated::Write(line.to_string()));
+        }
+    }
+    parts
 }
 
 /// A name as it would be said: words only.
@@ -280,12 +301,24 @@ mod tests {
 
     #[test]
     fn dictation_tells_text_from_signs_and_keys() {
-        assert_eq!(dictated("Full stop."), Some(Dictated::Sign(".")));
-        assert_eq!(dictated("new line"), Some(Dictated::Press("shift+enter")));
-        assert_eq!(dictated("Stop dictation"), Some(Dictated::Stop));
+        let one = |said: &str| {
+            let mut parts = dictated(said);
+            assert_eq!(parts.len(), 1, "{said:?}");
+            parts.remove(0)
+        };
+        for full in ["Full stop.", "full stop", "."] {
+            assert_eq!(one(full), Dictated::Sign("."));
+        }
+        for line in ["new line", "\n", "\r\n"] {
+            assert_eq!(one(line), Dictated::Press("shift+enter"));
+        }
+        assert_eq!(one("Stop dictation"), Dictated::Stop);
         let text = "The bus made a full stop";
-        assert_eq!(dictated(text), Some(Dictated::Write(text.into())));
-        assert_eq!(dictated(" "), None);
+        assert_eq!(one(text), Dictated::Write(text.into()));
+        assert!(dictated(" ").is_empty());
+        let write = |t: &str| Dictated::Write(t.into());
+        let line = Dictated::Press("shift+enter");
+        assert_eq!(dictated("one\ntwo"), [write("one"), line, write("two")]);
         for key in ["shift+enter", "ctrl+z"] {
             assert!(crate::phrase::combo(key).is_some(), "{key}");
         }

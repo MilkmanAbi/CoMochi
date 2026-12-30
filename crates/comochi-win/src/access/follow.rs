@@ -65,6 +65,7 @@ pub fn voice_typing() -> Result<(), String> {
             ki: KEYBDINPUT {
                 wVk: key,
                 dwFlags: flags,
+                dwExtraInfo: input::OURS,
                 ..Default::default()
             },
         },

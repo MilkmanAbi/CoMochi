@@ -100,8 +100,10 @@ impl Talk {
             Assistant::Claude => {
                 let program = on_path(&["claude.exe", "claude.cmd"])
                     .ok_or("Claude Code is not installed on this PC.")?;
+                // The plain tools: they ask the person before anything risky, and
+                // cannot change CoMochi's mode or talk over the answer.
                 let tools = serde_json::json!({"mcpServers": {"comochi": {
-                    "command": ctl, "args": ["mcp"], "env": {"COMOCHI_HOME": home}
+                    "command": ctl, "args": ["mcp", "--simple"], "env": {"COMOCHI_HOME": home}
                 }}});
                 std::fs::write(folder.join("tools.json"), tools.to_string())
                     .map_err(|e| e.to_string())?;
@@ -327,6 +329,8 @@ mod tests {
             Path::new("mochictl.exe"),
         ) {
             let has = |j: &Job, a: &str| j.arguments.iter().any(|x| x == a);
+            let tools = std::fs::read_to_string(home.join(r"assistant\tools.json")).unwrap();
+            assert!(tools.contains("--simple"));
             assert!(has(&first, "--session-id") && has(&first, "--strict-mcp-config"));
             assert!(!first.arguments.iter().any(|a| a.contains("what is this")));
             assert!(first.input.contains("what is this") && first.input.contains("Paint"));

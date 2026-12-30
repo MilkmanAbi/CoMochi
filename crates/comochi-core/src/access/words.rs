@@ -67,15 +67,31 @@ pub fn control(node: &Node) -> String {
     }
 }
 
+/// Text as it is, up to a length.
+pub fn at_most(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(most).collect();
+    format!("{cut}. And more")
+}
+
 /// An answer written for a screen, as something to listen to: marks for bold,
-/// headings, lists, code and links are not read out.
+/// headings, lists, code and links are not read out. Signs that mean something,
+/// as in -5 or 2 * 3, stay.
 pub fn aloud(text: &str, most: usize) -> String {
     let mut out: Vec<String> = Vec::new();
     for line in text.lines() {
-        let line = line.trim();
-        let line = line.trim_start_matches(['#', '>', '-', '*', '|', ' ']);
-        if line.is_empty() || line.chars().all(|c| !c.is_alphanumeric()) {
+        let mut line = line.trim();
+        if line.chars().all(|c| !c.is_alphanumeric()) {
             continue;
+        }
+        // A mark at the start is one only with a space after it.
+        while let Some((mark, rest)) = line.split_once(' ') {
+            if mark.is_empty() || !mark.chars().all(|c| "#>-*|".contains(c)) {
+                break;
+            }
+            line = rest.trim_start();
         }
         let mut plain = String::new();
         let mut rest = line;
@@ -85,15 +101,37 @@ pub fn aloud(text: &str, most: usize) -> String {
             rest = after.split_once(')').map_or("", |(_, after)| after);
         }
         plain.push_str(rest);
-        let plain = plain.replace(['*', '`', '|'], "").replace("__", "");
-        out.push(plain.trim().to_string());
+        out.push(
+            without_stars(&plain.replace(['`', '|'], ""))
+                .trim()
+                .to_string(),
+        );
     }
-    let whole = out.join("\n");
-    if whole.chars().count() <= most {
-        return whole;
+    at_most(&out.join("\n"), most)
+}
+
+/// Drops the stars around **bold** words, not those between two things.
+fn without_stars(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let run = chars[at..].iter().take_while(|c| **c == '*').count();
+        if run == 0 {
+            out.push(chars[at]);
+            at += 1;
+            continue;
+        }
+        let before = at.checked_sub(1).map_or(' ', |i| chars[i]);
+        let after = chars.get(at + run).copied().unwrap_or(' ');
+        let apart = before.is_whitespace() && after.is_whitespace();
+        let between = before.is_alphanumeric() && after.is_alphanumeric();
+        if apart || between {
+            out.extend(&chars[at..at + run]);
+        }
+        at += run;
     }
-    let cut: String = whole.chars().take(most).collect();
-    format!("{cut}. And more")
+    out
 }
 
 /// Where something is: "top left", "middle".
@@ -225,7 +263,16 @@ mod tests {
             aloud(text, 500),
             "Done\nSaved report.pdf\nSee the page now."
         );
-        assert_eq!(aloud("5 * 3 is 15", 500), "5  3 is 15");
+        for same in [
+            "5 * 3 is 15",
+            "2*3",
+            "-5 degrees",
+            "It is -20.00 now",
+            "#3 won",
+        ] {
+            assert_eq!(aloud(same, 500), same);
+        }
+        assert_eq!(aloud("- -5 degrees (**cold.**)", 500), "-5 degrees (cold.)");
         assert!(aloud(&"long ".repeat(500), 100).ends_with("And more"));
     }
 

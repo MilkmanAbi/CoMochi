@@ -104,22 +104,7 @@ impl Reader {
     /// Speaks with the first voice whose name contains `part`; empty is the
     /// usual one.
     pub fn choose(&self, part: &str) -> Result<(), String> {
-        if part.is_empty() {
-            return unsafe { self.voice.SetVoice(None) }.map_err(|e| e.message());
-        }
-        let part = part.to_lowercase();
-        let (_, id) = voices()
-            .into_iter()
-            .find(|(name, _)| name.to_lowercase().contains(&part))
-            .ok_or_else(|| format!("no voice is called {part}"))?;
-        unsafe {
-            let token: ISpObjectToken =
-                CoCreateInstance(&SpObjectToken, None, CLSCTX_ALL).map_err(|e| e.message())?;
-            token
-                .SetId(PCWSTR::null(), &HSTRING::from(id), false)
-                .and_then(|()| self.voice.SetVoice(&token))
-                .map_err(|e| e.message())
-        }
+        set_voice(&self.voice, part)
     }
 
     /// -10 to 10.
@@ -127,6 +112,25 @@ impl Reader {
         unsafe {
             let _ = self.voice.SetRate(speed.clamp(-10, 10));
         }
+    }
+}
+
+pub(crate) fn set_voice(voice: &ISpVoice, part: &str) -> Result<(), String> {
+    if part.is_empty() {
+        return unsafe { voice.SetVoice(None) }.map_err(|e| e.message());
+    }
+    let part = part.to_lowercase();
+    let (_, id) = voices()
+        .into_iter()
+        .find(|(name, _)| name.to_lowercase().contains(&part))
+        .ok_or_else(|| format!("no voice is called {part}"))?;
+    unsafe {
+        let token: ISpObjectToken =
+            CoCreateInstance(&SpObjectToken, None, CLSCTX_ALL).map_err(|e| e.message())?;
+        token
+            .SetId(PCWSTR::null(), &HSTRING::from(id), false)
+            .and_then(|()| voice.SetVoice(&token))
+            .map_err(|e| e.message())
     }
 }
 
