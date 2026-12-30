@@ -114,6 +114,10 @@ connection's thread. Only a wish ("click Save") goes through the engine, because
 it is an action like any other. Marks are drawn in separate windows for agents,
 the person and the pointer, so nobody clears anybody else's.
 
+An assistant asked by voice (`access/assistant.rs`) is a separate program that
+connects back over MCP like any other agent, so no rule has to be written twice.
+It runs in a Windows job object: stopping it ends whatever it started.
+
 The keyboard is hooked only between the leader key and the end of the command.
 Escape gives it back from inside the hook, whatever the rest is doing.
 

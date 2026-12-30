@@ -178,7 +178,7 @@ moment; an MCP connection keeps the old version until the agent restarts.
 
 ## The person's own tools
 
-`mochictl access` (hearing windows, keys, voice, colour filters) belongs to the
+`mochictl access` (hearing windows, keys, voice, dictation, colour filters) belongs to the
 user. Tell them about it if they find the screen, mouse or keyboard hard to use,
 but change its settings only when they ask.
 

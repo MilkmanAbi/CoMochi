@@ -108,14 +108,16 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
         let mut link = link::Link::new(home, daemon, session, cli.only);
         let mut server =
             run::Server::find(url.as_deref(), model.as_deref(), *remote).map_err(|e| (1, e))?;
-        say(&format!("using {}", server.describe()));
+        // Apart from the answer, so another program can read that alone.
+        let progress = |line: &str| eprintln!("{line}");
+        progress(&format!("using {}", server.describe()));
         let answer = run::carry_out(
             &task.join(" "),
             window.as_deref(),
             *turns,
             &mut |body| server.chat(body),
             &mut |name, params| comochi_mcp::Daemon::call(&mut link, name, params),
-            &mut |line| say(line),
+            &mut |line| progress(line),
         )
         .map_err(|e| (1, e))?;
         say(&answer);

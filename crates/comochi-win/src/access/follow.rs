@@ -12,8 +12,10 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM}
 use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_H,
+    VK_LWIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
@@ -53,6 +55,33 @@ pub fn move_to((x, y): (i32, i32)) {
     input::we_moved();
     let _ = unsafe { SetCursorPos(x, y) };
     input::we_moved();
+}
+
+/// Opens Windows' own voice typing where the cursor is, with its shortcut.
+pub fn voice_typing() -> Result<(), String> {
+    let key = |key: VIRTUAL_KEY, flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let (down, up) = (KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP);
+    let keys = [
+        key(VK_LWIN, down),
+        key(VK_H, down),
+        key(VK_H, up),
+        key(VK_LWIN, up),
+    ];
+    let sent = unsafe { SendInput(&keys, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize == keys.len() {
+        Ok(())
+    } else {
+        Err("Windows did not open voice typing.".into())
+    }
 }
 
 pub fn pointer() -> (i32, i32) {

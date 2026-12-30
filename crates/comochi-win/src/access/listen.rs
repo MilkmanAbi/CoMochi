@@ -4,13 +4,15 @@
 
 use comochi_core::access::hear::Vocabulary;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Media::Speech::{
     ISpGrammarBuilder, ISpMMSysAudio, ISpPhrase, ISpRecoGrammar, ISpRecognizer, ISpStream,
     SPRAF_Active, SPRAF_Dynamic, SPRAF_TopLevel, SpInprocRecognizer, SpMMAudioIn, SpStream,
-    SPEI_END_SR_STREAM, SPEI_FALSE_RECOGNITION, SPEI_RECOGNITION, SPET_LPARAM_IS_OBJECT, SPEVENT,
-    SPFM_OPEN_READONLY, SPRS_ACTIVE, SPSTATEHANDLE, SPWT_LEXICAL,
+    SPEI_END_SR_STREAM, SPEI_FALSE_RECOGNITION, SPEI_RECOGNITION, SPEI_SOUND_END, SPEI_SOUND_START,
+    SPET_LPARAM_IS_OBJECT, SPEVENT, SPFM_OPEN_READONLY, SPLO_STATIC, SPRS_ACTIVE, SPSTATEHANDLE,
+    SPWT_LEXICAL,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 
@@ -26,6 +28,14 @@ pub enum From {
     File(PathBuf),
 }
 
+/// What to expect.
+pub enum For<'a> {
+    /// A wish: names on screen, verbs and commands.
+    Wish(&'a Vocabulary),
+    /// Anything at all.
+    Speech,
+}
+
 fn interest() -> u64 {
     // The two reserved bits show that the mask was meant.
     let bit = |id: i32| 1u64 << id;
@@ -34,6 +44,8 @@ fn interest() -> u64 {
         | bit(SPEI_RECOGNITION.0)
         | bit(SPEI_FALSE_RECOGNITION.0)
         | bit(SPEI_END_SR_STREAM.0)
+        | bit(SPEI_SOUND_START.0)
+        | bit(SPEI_SOUND_END.0)
 }
 
 struct Rules<'a> {
@@ -118,6 +130,10 @@ fn fill(grammar: &ISpRecoGrammar, vocabulary: &Vocabulary) -> windows::core::Res
     rules.words(start, opened, "open")?;
     rules.words(start, opened, "switch to")?;
     rules.free(opened)?;
+    // ask <anything>
+    let asked = rules.state(start)?;
+    rules.words(start, asked, "ask")?;
+    rules.free(asked)?;
     // type <anything> [into name]
     let typed = rules.state(start)?;
     rules.words(start, typed, "type")?;
@@ -139,6 +155,41 @@ pub fn listen(
     vocabulary: &Vocabulary,
     patience: Duration,
 ) -> Result<Option<String>, String> {
+    let mut said = None;
+    let stop = AtomicBool::new(false);
+    hear(from, &For::Wish(vocabulary), patience, &stop, |sentence| {
+        said = sentence;
+        None
+    })?;
+    Ok(said)
+}
+
+/// Everything said until a pause, which may be several sentences.
+pub fn question(from: &From, patience: Duration) -> Result<Option<String>, String> {
+    let mut said: Vec<String> = Vec::new();
+    let stop = AtomicBool::new(false);
+    hear(from, &For::Speech, patience, &stop, |sentence| {
+        said.extend(sentence);
+        Some(if said.is_empty() { patience } else { PAUSE })
+    })?;
+    Ok((!said.is_empty()).then(|| said.join(" ")))
+}
+
+/// How long someone pauses in the middle of a question.
+const PAUSE: Duration = Duration::from_millis(1500);
+/// The longest sentence.
+const LONGEST: Duration = Duration::from_secs(30);
+
+/// Listens until told to stop, or nothing is said for as long as allowed.
+/// `heard` gets each sentence, or none for a sound that was not understood, and
+/// says how long to wait for the next, if at all.
+pub fn hear(
+    from: &From,
+    expect: &For,
+    patience: Duration,
+    stop: &AtomicBool,
+    mut heard: impl FnMut(Option<String>) -> Option<Duration>,
+) -> Result<(), String> {
     let failed =
         |what: &'static str| move |e: windows::core::Error| format!("{what}: {}", e.message());
     unsafe {
@@ -177,9 +228,20 @@ pub fn listen(
         context.SetNotifyWin32Event().map_err(wrong)?;
         context.SetInterest(interest(), interest()).map_err(wrong)?;
         let grammar = context.CreateGrammar(1).map_err(wrong)?;
-        fill(&grammar, vocabulary).map_err(wrong)?;
-        let until = Instant::now() + patience;
-        while Instant::now() < until {
+        match expect {
+            For::Wish(vocabulary) => fill(&grammar, vocabulary).map_err(wrong)?,
+            For::Speech => {
+                grammar
+                    .LoadDictation(PCWSTR::null(), SPLO_STATIC)
+                    .and_then(|()| grammar.SetDictationState(SPRS_ACTIVE))
+                    .map_err(wrong)?;
+            }
+        }
+        let mut until = Instant::now() + patience;
+        // Someone in the middle of a sentence is not cut off, within reason.
+        let mut speaking: Option<Instant> = None;
+        let mid = |s: Option<Instant>| s.is_some_and(|t| t.elapsed() < LONGEST);
+        while !stop.load(SeqCst) && (Instant::now() < until || mid(speaking)) {
             let _ = context.WaitForNotifyEvent(100);
             loop {
                 let mut event = SPEVENT::default();
@@ -201,14 +263,33 @@ pub fn listen(
                         .map_err(wrong)?;
                     let said = text.to_string().unwrap_or_default();
                     CoTaskMemFree(Some(text.0.cast()));
-                    return Ok(Some(said));
+                    speaking = None;
+                    match heard(Some(said)) {
+                        Some(more) => until = Instant::now() + more,
+                        None => return Ok(()),
+                    }
                 }
-                if kind == SPEI_FALSE_RECOGNITION.0 || kind == SPEI_END_SR_STREAM.0 {
-                    return Ok(None);
+                if kind == SPEI_FALSE_RECOGNITION.0 {
+                    speaking = None;
+                    match heard(None) {
+                        Some(more) => until = Instant::now() + more,
+                        None => return Ok(()),
+                    }
+                }
+                if kind == SPEI_SOUND_START.0 {
+                    speaking = Some(Instant::now());
+                }
+                if kind == SPEI_SOUND_END.0 {
+                    // What was said is still being worked out.
+                    speaking = None;
+                    until = until.max(Instant::now() + Duration::from_secs(2));
+                }
+                if kind == SPEI_END_SR_STREAM.0 {
+                    return Ok(());
                 }
             }
         }
-        Ok(None)
+        Ok(())
     }
 }
 
@@ -306,6 +387,34 @@ mod tests {
             // Free speech is only roughly right; the verb has to be.
             assert_eq!(said.split(' ').next(), text.split(' ').next(), "{said}");
         }
+        // A question and dictation are free speech. Only roughly right, so most
+        // of the words have to be there.
+        for text in [
+            "how do I make the text bigger on this computer",
+            "the meeting has been moved to Thursday afternoon",
+        ] {
+            record(text, &file).unwrap();
+            let said = question(&From::File(file.clone()), Duration::from_secs(10));
+            let said = said.unwrap().unwrap_or_default().to_lowercase();
+            eprintln!("{text}: heard {said}");
+            let words: Vec<String> = text.to_lowercase().split(' ').map(String::from).collect();
+            let found = words.iter().filter(|w| said.contains(w.as_str())).count();
+            assert!(found * 10 >= words.len() * 6, "{text}: {said}");
+        }
+        record("stop", &file).unwrap();
+        let (stop, mut count) = (AtomicBool::new(true), 0);
+        super::hear(
+            &From::File(file.clone()),
+            &For::Speech,
+            Duration::from_secs(10),
+            &stop,
+            |_| {
+                count += 1;
+                None
+            },
+        )
+        .unwrap();
+        assert_eq!(count, 0, "told to stop before it began");
         // Talk that is not for the computer.
         let other = hear("the weather in Paris was lovely yesterday evening");
         eprintln!("unrelated talk: {other:?}");

@@ -128,6 +128,20 @@ impl Walker {
         Ok(describe(&element))
     }
 
+    /// The text the person has selected, if the control in use will say.
+    pub fn selected(&self) -> Option<String> {
+        unsafe {
+            let element = self
+                .automation
+                .GetFocusedElementBuildCache(&self.single().ok()?)
+                .ok()?;
+            if describe(&element).flags.has(Flags::PASSWORD) {
+                return None;
+            }
+            crate::act::text::selected(&element)
+        }
+    }
+
     pub fn at(&self, point: windows::Win32::Foundation::POINT) -> crate::Result<Node> {
         let element = unsafe {
             self.automation

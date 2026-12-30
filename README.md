@@ -38,8 +38,11 @@ not only click.
   a touch screen, and pen strokes for signatures and drawing apps.
 - **Works without any agent** too ([access tools](docs/access.md)): hear a
   window's layout as notes, press things by letters, a grid, one switch or your
-  voice, and colour filters for the whole screen. Offline, off until you turn it
-  on.
+  voice, read the selection, dictate into any app, and colour filters for the
+  whole screen. Offline by default apart from dictation, and off until you turn
+  it on.
+- **Talk to an AI by voice**, which sees and uses your windows and answers aloud:
+  Claude Code or a model on this PC, once you choose one.
 - **Small local models can drive it**: two tools in plain words instead of nine,
   or `mochictl run "open notepad and type hello"` with a model on your own PC.
 - Can **keep the PC awake** while the agent works, and puts power settings back

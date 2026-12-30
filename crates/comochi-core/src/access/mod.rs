@@ -34,8 +34,11 @@ pub enum Command {
     Hints,
     Grid,
     Scan,
+    Selection,
     Ask,
     Talk,
+    Dictate,
+    Assistant,
     SpeakFocus,
     SoundFocus,
     RingFocus,
@@ -52,7 +55,7 @@ pub enum Command {
 }
 
 /// (command, usual key, what it does, as the help says it)
-pub const COMMANDS: [(Command, char, &str); 24] = [
+pub const COMMANDS: [(Command, char, &str); 27] = [
     (Command::Help, '?', "hear these keys"),
     (
         Command::Where,
@@ -66,8 +69,11 @@ pub const COMMANDS: [(Command, char, &str); 24] = [
     (Command::Hints, 'h', "press a control by typing its letters"),
     (Command::Grid, 'g', "move the pointer with a grid"),
     (Command::Scan, 'x', "step through controls with one switch"),
+    (Command::Selection, 'l', "read what is selected"),
     (Command::Ask, 'a', "type what you want done"),
     (Command::Talk, 'k', "say what you want done"),
+    (Command::Dictate, 'm', "write by speaking"),
+    (Command::Assistant, 'e', "talk to an AI assistant"),
     (
         Command::SpeakFocus,
         'f',
@@ -125,6 +131,30 @@ impl Command {
     }
 }
 
+/// Who answers spoken questions. An assistant reads windows through CoMochi like
+/// any other agent, so none is used until the person chooses one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Assistant {
+    #[default]
+    None,
+    /// Claude Code, with the person's own account.
+    Claude,
+    /// A model on this PC.
+    Local,
+}
+
+/// What turns speech into writing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dictation {
+    /// Windows' voice typing: far better, but it may use Microsoft's servers.
+    #[default]
+    Windows,
+    /// The older recogniser that never leaves this PC.
+    Offline,
+}
+
 /// The parts of the tools that can fail by themselves: a shortcut taken by
 /// another program, a screen filter that is already there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +189,10 @@ pub struct Settings {
     pub deep_blacks: bool,
     /// Voice speed, -10 to 10.
     pub speed: i32,
+    /// Part of a voice's name, or empty for the usual one.
+    pub voice: String,
+    pub dictation: Dictation,
+    pub assistant: Assistant,
 }
 
 impl Default for Settings {
@@ -181,6 +215,9 @@ impl Default for Settings {
             strength: 100,
             deep_blacks: false,
             speed: 0,
+            voice: String::new(),
+            dictation: Dictation::default(),
+            assistant: Assistant::default(),
         }
     }
 }

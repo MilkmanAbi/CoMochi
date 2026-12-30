@@ -67,6 +67,35 @@ pub fn control(node: &Node) -> String {
     }
 }
 
+/// An answer written for a screen, as something to listen to: marks for bold,
+/// headings, lists, code and links are not read out.
+pub fn aloud(text: &str, most: usize) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line.trim_start_matches(['#', '>', '-', '*', '|', ' ']);
+        if line.is_empty() || line.chars().all(|c| !c.is_alphanumeric()) {
+            continue;
+        }
+        let mut plain = String::new();
+        let mut rest = line;
+        // [words](address) is its words.
+        while let Some((before, after)) = rest.split_once("](") {
+            plain.push_str(&before.replacen('[', "", 1));
+            rest = after.split_once(')').map_or("", |(_, after)| after);
+        }
+        plain.push_str(rest);
+        let plain = plain.replace(['*', '`', '|'], "").replace("__", "");
+        out.push(plain.trim().to_string());
+    }
+    let whole = out.join("\n");
+    if whole.chars().count() <= most {
+        return whole;
+    }
+    let cut: String = whole.chars().take(most).collect();
+    format!("{cut}. And more")
+}
+
 /// Where something is: "top left", "middle".
 pub fn place(rect: Rect, area: Rect) -> &'static str {
     let third = |at: i32, start: i32, size: i32| ((at - start) * 3 / size.max(1)).clamp(0, 2);
@@ -187,6 +216,17 @@ mod tests {
         assert_eq!(control(&n), "Name, text field, password");
         assert_eq!(control(&Node::new(Role::Text, "Hello")), "Hello");
         assert_eq!(control(&Node::default()), "something with no name");
+    }
+
+    #[test]
+    fn answers_are_read_without_their_marks() {
+        let text = "## Done\n\n- **Saved** `report.pdf`\n---\nSee [the page](https://x.y/z) now.";
+        assert_eq!(
+            aloud(text, 500),
+            "Done\nSaved report.pdf\nSee the page now."
+        );
+        assert_eq!(aloud("5 * 3 is 15", 500), "5  3 is 15");
+        assert!(aloud(&"long ".repeat(500), 100).ends_with("And more"));
     }
 
     #[test]

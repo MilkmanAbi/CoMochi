@@ -1,8 +1,9 @@
 # Access tools
 
 Tools for the person at the computer: hearing a window, pressing things without
-a mouse, saying what to do, easier colours. They need no agent, no model and no
-network, and they are off until you turn them on.
+a mouse, saying what to do, easier colours. Except
+for the [assistant](#talking-to-an-assistant) and Windows voice typing, they need
+no model and no network. They are off until you turn them on.
 
 ```
 mochictl access on
@@ -23,6 +24,9 @@ these keys. Wait a moment and the list comes up on screen; press `?` to hear it.
 | `X` | Steps through controls for one switch |
 | `K` | Listens to one sentence and does it |
 | `A` | The same, typed |
+| `M` | Writes what you say, in any app |
+| `E` | Asks an AI assistant, which answers aloud |
+| `L` | Reads the selected text |
 | `F` `N` `I` | Speak, play a note for, or ring the control in use, all the time |
 | `C` `D` | Crosshair through the pointer; click by holding still |
 | `T` `-` `=` `B` | Next colour filter, weaker, stronger; deeper blacks |
@@ -73,13 +77,61 @@ open only then.
 
 It expects the names of the controls on screen, so it is quick and mostly
 right: "save", "click Save", "press square root", "scroll down", "open notepad",
-"type see you at five into Message", "where am I". For long dictation use
-Windows' own voice typing (Win+H).
+"type see you at five into Message", "where am I".
 
 Wishes act on the window you were in, and no other. They run through the same
 engine as an agent's calls, with the same apps off limits, but as yours: an
 agent's mode, or your having stopped it, does not hold you back. Pressing something that sends, deletes or pays asks
 first.
+
+## Dictation
+
+`M` writes what you say where the cursor is. There are two ways:
+
+- **`windows`** (the default) opens Windows' own voice typing, the same as Win+H.
+  It is far more accurate. It may send your voice to Microsoft; Windows' own
+  privacy settings for speech decide.
+- **`offline`** uses the older recogniser, and no sound leaves the computer.
+  In a small test with two computer voices it got 1 word in 20 wrong with one
+  and 1 in 5 with the other, so expect to correct it.
+
+```
+mochictl access set dictation offline
+```
+
+Offline, say "full stop", "comma", "question mark", "new line" or "scratch that"
+on their own, after a short pause. It ends when you say "stop dictation", press
+the shortcut, go to another window, or say nothing for 20 seconds. CoMochi keeps
+neither the sound nor the text. Password fields are refused.
+
+## Talking to an assistant
+
+`E` listens to a question, passes it to an AI, and reads the answer aloud. It can
+look at your windows and use them: "what is this window for", "fill in my name and
+tell me what is missing", then "yes, go on". Typing or saying "ask" first does the
+same from `A` and `K`. It ticks quietly while it works, and `Q` stops it at once,
+with anything it was doing. A quarter of an hour without a question starts a new
+conversation.
+
+None is used until you choose one:
+
+```
+mochictl access set assistant claude    # Claude Code, with your own account
+mochictl access set assistant local     # a model server on this PC
+mochictl access set assistant none
+```
+
+- **`claude`** needs Claude Code installed and signed in, and counts towards your
+  usage there. Your words, the window's title and whatever it reads on screen go
+  to Anthropic. It gets CoMochi's tools only: no files, no command line, and none
+  of your own Claude Code settings. Claude Code keeps a record of the conversation
+  on this PC, as it does of any other, in `.claude\projects` in your user folder.
+- **`local`** finds Ollama, LM Studio or llama.cpp as `mochictl run` does, and
+  nothing leaves the computer. It does not remember the question before.
+
+Either one is an agent like any other: your limits on apps, its mode and the
+questions before risky steps all hold. The question itself is recognised offline,
+so it may be misheard; it is read back to you first.
 
 ## Colours
 
@@ -100,7 +152,10 @@ screen, so turn off others, such as Backdrop or Windows' own colour filters.
 | any tool, such as `hints` | Another key for it |
 | `filter`, `strength`, `deep_blacks` | `amber`, `less_blue` ...; 10 to 100; `on` |
 | `dwell_ms`, `scan_ms` | How long to rest, in milliseconds |
+| `voice` | Part of a voice's name, such as `susan`, or `default`; a wrong name lists them |
 | `speed` | The voice, -10 to 10 |
+| `dictation` | `windows` or `offline` |
+| `assistant` | `claude`, `local` or `none` |
 | `speak_focus`, `sound_focus`, `ring_focus`, `crosshair`, `dwell` | `on` or `off` |
 
 They are in `access.json`, apart from the agents' `config.json`. No MCP tool
@@ -118,16 +173,18 @@ screen reader runs, `F` stays silent so things are not said twice.
 ## Privacy
 
 What is read out goes to you, not into an agent's reply. What password fields
-hold is never said.
+hold is never said. Two things can leave the computer, and only if you use them:
+Windows voice typing, and an assistant that is not local.
 
 ## What has been tried
 
 Tested by program: sounds land in the right ear at the right pitch, one switch
 reaches every control, keys are given back, offline recognition of recorded
 sentences spoken by a computer voice, reading and letters on the test app and
-Calculator.
+Calculator, every installed voice can be chosen, a typed two-question conversation
+with Claude about the test app (5 and 7 seconds an answer).
 
 **Not tried yet**: a person using it with a microphone, headphones, a real
-switch, Narrator or NVDA; the colour filters and crosshair by eye; and anyone who
+switch, dictation or a spoken conversation from start to end, the local assistant, Narrator or NVDA; the colour filters and crosshair by eye; and anyone who
 is blind, has low vision or limited movement. Their opinion matters more than
 any of the above.

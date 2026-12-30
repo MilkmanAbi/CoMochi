@@ -8,11 +8,13 @@
 //! | `player.rs` | Stereo sound |
 //! | `follow.rs` | Crosshair and dwell clicking |
 //! | `ask.rs` | The box to type a wish into |
-//! | `listen.rs` | Hearing a spoken one |
+//! | `listen.rs` | Hearing a spoken one, dictation and questions |
+//! | `assistant.rs` | Handing a question to an AI program |
 //!
 //! What this reads out is for the person: it never goes into an agent's reply.
 
 mod ask;
+mod assistant;
 mod follow;
 mod hook;
 mod listen;
@@ -21,18 +23,18 @@ mod player;
 use crate::speech::{self, Reader};
 use crate::uia::{Tree, Walker};
 use crate::{act, capture, magnify, ocr, overlay, white, win};
-use comochi_core::access::hear::{Heard, Vocabulary};
+use comochi_core::access::hear::{dictated, Dictated, Heard, Vocabulary};
 use comochi_core::access::keys::{Key, Layer, Meaning};
 use comochi_core::access::point::{self, Grid, Scan, Scanned};
 use comochi_core::access::sound::{self, Signal};
-use comochi_core::access::{colour, words, Command, Part, Settings, FILE};
+use comochi_core::access::{colour, words, Assistant, Command, Dictation, Part, Settings, FILE};
 use comochi_core::platform::InputRules;
 use comochi_core::present::{Overlay, Shape};
 use comochi_core::render::Line;
 use comochi_core::{Actions, Flags, Node, Rect, Role};
 use hook::Keys;
 use player::Player;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -49,6 +51,11 @@ use windows::Win32::UI::Accessibility::{
 const FOCUS_SETTLES: Duration = Duration::from_millis(40);
 /// How long the microphone waits for a sentence.
 const LISTENS: Duration = Duration::from_secs(8);
+const MOVED: &str = "You went to another window, so dictation has stopped.";
+/// Dictation ends by itself after this much silence.
+const DICTATION_WAITS: Duration = Duration::from_secs(20);
+/// A quiet tick this often while the assistant works.
+const STILL_AT_IT: Duration = Duration::from_secs(5);
 /// The list of keys comes up for someone who has stopped to think.
 const CHEAT_SHEET: Duration = Duration::from_millis(1200);
 /// The most said at once, in characters: about two minutes.
@@ -74,6 +81,14 @@ enum Event {
     /// A sentence spoken or typed, if it was understood, and the window they were
     /// in.
     Wished(Result<Option<Heard>, String>, isize),
+    /// A question for the assistant, if one was heard.
+    Asked(Result<Option<String>, String>),
+    /// What the assistant said; none if it was stopped.
+    Answered(Result<Option<String>, String>),
+    /// A dictated sentence, for the dictation with this number.
+    Dictated(u32, String),
+    /// Dictation ended by itself.
+    Ended(u32, Result<(), String>),
 }
 
 /// The way in for the rest of the daemon.
@@ -152,6 +167,24 @@ struct Target {
     element: IUIAutomationElement,
 }
 
+/// The assistant at work.
+struct Asking {
+    stop: Arc<AtomicBool>,
+    /// When it was last heard to be at work.
+    ticked: Instant,
+}
+
+/// Writing by voice into one window.
+struct Dictating {
+    number: u32,
+    stop: Arc<AtomicBool>,
+    /// To the thread that writes, in the order said. An agent may be busy, and
+    /// these tools do not wait for it.
+    write: Sender<Value>,
+    /// Whether something has been written, so the next words need a space.
+    begun: bool,
+}
+
 struct Tools {
     file: PathBuf,
     settings: Settings,
@@ -183,6 +216,10 @@ struct Tools {
     last_said: String,
     /// A part that is on but could not start.
     trouble: Option<String>,
+    talk: assistant::Talk,
+    asking: Option<Asking>,
+    dictating: Option<Dictating>,
+    dictations: u32,
     white: f32,
     white_at: Instant,
 }
@@ -243,6 +280,10 @@ impl Tools {
             later: None,
             last_said: String::new(),
             trouble: None,
+            talk: assistant::Talk::default(),
+            asking: None,
+            dictating: None,
+            dictations: 0,
             white: 0.0,
             white_at: Instant::now(),
         };
@@ -297,6 +338,7 @@ impl Tools {
         follow::set(on && self.settings.crosshair, dwell);
         if let Some(voice) = &self.voice {
             voice.speed(self.settings.speed);
+            let _ = voice.choose(&self.settings.voice);
         }
         trouble.extend(self.tint().err().map(|e| (Part::Colours, e)));
         self.draw();
@@ -348,6 +390,8 @@ impl Tools {
             match Reader::new() {
                 Ok(voice) => {
                     voice.speed(self.settings.speed);
+                    // One that has been removed is no reason to be silent.
+                    let _ = voice.choose(&self.settings.voice);
                     self.voice = Some(voice);
                 }
                 Err(e) => eprintln!("comochi: {e}"),
@@ -716,22 +760,34 @@ impl Tools {
                     }
                 });
             }
-            Command::Talk => {
-                if self.silent {
-                    return Err("There is nobody to listen to.".into());
+            Command::Selection => {
+                let text = self
+                    .walker
+                    .selected()
+                    .filter(|t| !t.trim().is_empty())
+                    .ok_or("Nothing is selected, or this app does not say.")?;
+                self.say(words::aloud(&text, MOST_SAID * 4));
+            }
+            Command::Dictate => self.dictate(named)?,
+            Command::Assistant => {
+                if self.settings.assistant == Assistant::None {
+                    return Err("No assistant is chosen yet. See the access guide.".into());
                 }
+                if self.asking.is_some() {
+                    return Err("Still working on the last question. Q stops it.".into());
+                }
+                self.microphone(|events| {
+                    let said = listen::question(&listen::From::Microphone, LISTENS);
+                    let _ = events.send(Event::Asked(said));
+                })?;
+            }
+            Command::Talk => {
                 let (window, words) = self.vocabulary(named)?;
-                self.hush();
-                let sounds = self.play(&sound::signal(Signal::Open));
-                let events = self.events.clone();
-                std::thread::spawn(move || {
-                    let _ = crate::init();
-                    // Or the first thing heard is the signal to speak.
-                    std::thread::sleep(sounds);
+                self.microphone(move |events| {
                     let heard = listen::listen(&listen::From::Microphone, &words, LISTENS)
                         .map(|said| said.and_then(|s| words.understand(&s)));
                     let _ = events.send(Event::Wished(heard, window));
-                });
+                })?;
             }
             Command::SpeakFocus => {
                 self.toggle("Speaking the control in use", |s| &mut s.speak_focus)?;
@@ -764,7 +820,13 @@ impl Tools {
                 self.change(|s| s.speed = (s.speed + by).clamp(-10, 10))?;
                 self.say(format!("Voice speed {}", self.settings.speed));
             }
-            Command::Hush => self.hush(),
+            Command::Hush => {
+                self.hush();
+                self.stop_dictating();
+                if let Some(asking) = &self.asking {
+                    asking.stop.store(true, SeqCst);
+                }
+            }
             Command::Repeat => {
                 let text = self.last_said.clone();
                 self.say(if text.is_empty() {
@@ -775,6 +837,148 @@ impl Tools {
             }
         }
         Ok(())
+    }
+
+    /// Opens the microphone for `listen`, after the sound that says so.
+    fn microphone(
+        &mut self,
+        listen: impl FnOnce(&Sender<Event>) + Send + 'static,
+    ) -> Result<(), String> {
+        if self.silent {
+            return Err("There is nobody to listen to.".into());
+        }
+        self.stop_dictating();
+        self.hush();
+        let sounds = self.play(&sound::signal(Signal::Open));
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let _ = crate::init();
+            // Or the first thing heard is the signal to speak.
+            std::thread::sleep(sounds);
+            listen(&events);
+        });
+        Ok(())
+    }
+
+    fn dictate(&mut self, named: Option<&str>) -> Result<(), String> {
+        if self.silent {
+            return Err("There is nobody to listen to.".into());
+        }
+        if self.settings.dictation == Dictation::Windows {
+            self.hush();
+            return follow::voice_typing();
+        }
+        let (window, ..) = self.window(named)?;
+        self.dictations += 1;
+        let number = self.dictations;
+        let stop = Arc::new(AtomicBool::new(false));
+        let theirs = Arc::clone(&stop);
+        self.microphone(move |events| {
+            let ended = listen::hear(
+                &listen::From::Microphone,
+                &listen::For::Speech,
+                DICTATION_WAITS,
+                &theirs,
+                |said| {
+                    if let Some(said) = said {
+                        events.send(Event::Dictated(number, said)).ok()?;
+                    }
+                    Some(DICTATION_WAITS)
+                },
+            );
+            let _ = events.send(Event::Ended(number, ended));
+        })?;
+        let (write, writing) = mpsc::channel::<Value>();
+        let (events, wish) = (self.events.clone(), Arc::clone(&self.wish));
+        std::thread::spawn(move || {
+            for what in writing {
+                // In another window it would land where nobody expects it.
+                let here = win::foreground() as isize == window;
+                let done = if here {
+                    wish(what, window)
+                } else {
+                    MOVED.into()
+                };
+                if !(done.starts_with("Typed") || done.starts_with("Pressed")) {
+                    let _ = events.send(Event::Ended(number, Err(done)));
+                    return;
+                }
+            }
+        });
+        self.dictating = Some(Dictating {
+            number,
+            stop,
+            write,
+            begun: false,
+        });
+        Ok(())
+    }
+
+    /// Closes the microphone, if dictation has it.
+    fn stop_dictating(&mut self) -> bool {
+        self.dictating
+            .take()
+            .map(|d| d.stop.store(true, SeqCst))
+            .is_some()
+    }
+
+    fn write_down(&mut self, number: u32, said: &str) {
+        let Some(d) = self.dictating.as_mut().filter(|d| d.number == number) else {
+            return;
+        };
+        let what = match dictated(said) {
+            None => return,
+            Some(Dictated::Stop) => None,
+            Some(Dictated::Write(text)) => {
+                let space = if std::mem::replace(&mut d.begun, true) {
+                    " "
+                } else {
+                    ""
+                };
+                Some(json!({"action": "type", "text": format!("{space}{text}")}))
+            }
+            Some(Dictated::Sign(sign)) => Some(json!({"action": "type", "text": sign})),
+            Some(Dictated::Press(key)) => {
+                d.begun &= key != "shift+enter";
+                Some(json!({"action": "press", "target": key}))
+            }
+        };
+        let Some(what) = what else {
+            self.stop_dictating();
+            self.signal(Signal::Close);
+            self.say("Dictation has stopped.");
+            return;
+        };
+        let _ = d.write.send(what);
+    }
+
+    /// Hands a question to the assistant.
+    fn consult(&mut self, question: &str) {
+        let (_, title, _) = describe_window();
+        let home = self.file.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let ctl = std::env::current_exe()
+            .unwrap_or_default()
+            .with_file_name("mochictl.exe");
+        // Without it the assistant would answer, but see and do nothing.
+        if !ctl.is_file() {
+            return self.say("CoMochi is not installed properly: mochictl is missing.");
+        }
+        let assistant = self.settings.assistant;
+        let job = match self.talk.job(assistant, question, &title, &home, &ctl) {
+            Ok(job) => job,
+            Err(problem) => return self.say(problem),
+        };
+        // Said back, because it may have been misheard.
+        self.say(format!("Asking: {question}"));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (events, theirs) = (self.events.clone(), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let _ = events.send(Event::Answered(assistant::run(&job, &theirs)));
+        });
+        self.asking = Some(Asking {
+            stop,
+            ticked: Instant::now(),
+        });
     }
 
     /// What can be said about a window now, typed or aloud.
@@ -933,7 +1137,8 @@ impl Tools {
             self.play(&[sound::note(node.rect, node.role, area)]);
         }
         // Their screen reader already says this.
-        if self.settings.speak_focus && !speech::screen_reader() {
+        // While dictating, the microphone would hear it and write it down.
+        if self.settings.speak_focus && !speech::screen_reader() && self.dictating.is_none() {
             self.say(words::control(&node));
         }
         self.focused = Some(node);
@@ -994,6 +1199,30 @@ impl Tools {
             "speed" => {
                 let v = number()?.clamp(-10, 10);
                 self.change(|s| s.speed = v)?;
+            }
+            "voice" => {
+                let wanted = value.trim();
+                let wanted = if wanted == "default" { "" } else { wanted };
+                if !wanted.is_empty() {
+                    let part = wanted.to_lowercase();
+                    let names: Vec<String> = speech::voices().into_iter().map(|v| v.0).collect();
+                    if !names.iter().any(|n| n.to_lowercase().contains(&part)) {
+                        return Err(format!("no voice {value}; there are: {}", names.join("; ")));
+                    }
+                }
+                let wanted = wanted.to_string();
+                self.change(|s| s.voice = wanted)?;
+            }
+            "dictation" => {
+                let wanted = serde_json::from_value(json!(value.trim().to_ascii_lowercase()))
+                    .map_err(|_| "windows or offline")?;
+                self.change(|s| s.dictation = wanted)?;
+            }
+            "assistant" => {
+                let wanted = serde_json::from_value(json!(value.trim().to_ascii_lowercase()))
+                    .map_err(|_| "claude, local or none")?;
+                self.change(|s| s.assistant = wanted)?;
+                self.talk.forget();
             }
             "filter" => {
                 let wanted = value.trim().to_ascii_lowercase().replace(['-', ' '], "_");
@@ -1085,6 +1314,17 @@ impl Tools {
         if s.filter != colour::Filter::None {
             lines.push(format!("filter: {} {}%", s.filter.title(), s.strength));
         }
+        let word = |v: Value| v.as_str().unwrap_or_default().to_string();
+        lines.push(format!(
+            "voice: {}; dictation: {}; assistant: {}",
+            if s.voice.is_empty() {
+                "default"
+            } else {
+                &s.voice
+            },
+            word(json!(s.dictation)),
+            word(json!(s.assistant)),
+        ));
         for (key, command) in s.bindings() {
             lines.push(format!("{key}  {}: {}", command.word(), command.about()));
         }
@@ -1095,7 +1335,7 @@ impl Tools {
     fn wake(&self) -> Duration {
         if self.focus.is_some() || self.later.is_some() || self.layer != Layer::Off {
             Duration::from_millis(25)
-        } else if self.settings.on || self.voice.is_some() {
+        } else if self.settings.on || self.voice.is_some() || self.asking.is_some() {
             Duration::from_secs(1)
         } else {
             Duration::from_secs(60)
@@ -1108,6 +1348,7 @@ impl Tools {
                 Ok(Event::Key(key)) => self.key(key),
                 Ok(Event::Leader) => {
                     self.hush();
+                    self.stop_dictating();
                     if self.layer == Layer::Off {
                         self.enter(Layer::Command);
                         self.signal(Signal::Open);
@@ -1147,8 +1388,41 @@ impl Tools {
                     let _ = reply.send(Ok(self.status()));
                 }
                 Ok(Event::Said(text)) => self.say(text),
+                Ok(Event::Asked(heard)) => match heard {
+                    Ok(Some(question)) => self.consult(&question),
+                    Ok(None) => {
+                        self.signal(Signal::Unknown);
+                        self.say("I did not catch that.");
+                    }
+                    Err(problem) => self.say(problem),
+                },
+                Ok(Event::Answered(answer)) => {
+                    self.asking = None;
+                    match answer {
+                        Ok(Some(text)) => {
+                            self.talk.answered();
+                            self.say(words::aloud(&text, MOST_SAID));
+                        }
+                        Ok(None) => self.signal(Signal::Close),
+                        Err(problem) => {
+                            self.talk.forget();
+                            self.signal(Signal::Unknown);
+                            self.say(problem);
+                        }
+                    }
+                }
+                Ok(Event::Dictated(number, said)) => self.write_down(number, &said),
+                Ok(Event::Ended(number, how)) => {
+                    let current = self.dictating.as_ref().is_some_and(|d| d.number == number);
+                    if current {
+                        self.stop_dictating();
+                        self.signal(Signal::Close);
+                        self.say(how.err().unwrap_or("Dictation has stopped.".into()));
+                    }
+                }
                 Ok(Event::Wished(heard, window)) => match heard {
                     Ok(Some(Heard::Command(command))) => self.obey(command),
+                    Ok(Some(Heard::Ask(question))) => self.consult(&question),
                     Ok(Some(Heard::Do(what))) => {
                         self.signal(Signal::Pressed);
                         let (events, wish) = (self.events.clone(), Arc::clone(&self.wish));
@@ -1186,6 +1460,13 @@ impl Tools {
         {
             if let Some((_, text)) = self.later.take() {
                 self.say(text);
+            }
+        }
+        // Someone who cannot see it needs to hear that it is still at work.
+        if let Some(asking) = &mut self.asking {
+            if asking.ticked.elapsed() >= STILL_AT_IT {
+                asking.ticked = Instant::now();
+                self.signal(Signal::Step);
             }
         }
         if self.layer == Layer::Scan {

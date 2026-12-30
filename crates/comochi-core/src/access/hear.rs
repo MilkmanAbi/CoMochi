@@ -39,12 +39,15 @@ const SENTENCES: [&str; 14] = [
     "press page up",
 ];
 
-const COMMANDS: [(&str, Command); 22] = [
+const COMMANDS: [(&str, Command); 25] = [
     ("help", Command::Help),
     ("what can I say", Command::Help),
     ("where am I", Command::Where),
     ("read the window", Command::Read),
     ("read this", Command::Read),
+    ("read the selection", Command::Selection),
+    ("start dictation", Command::Dictate),
+    ("talk to the assistant", Command::Assistant),
     ("play the window", Command::Sounds),
     ("what does it look like", Command::Sounds),
     ("what is under the pointer", Command::Pointer),
@@ -80,6 +83,39 @@ pub enum Heard {
     Command(Command),
     /// For the plain-words engine: `{"action", "target"}` or `{"text"}`.
     Do(Value),
+    /// For the assistant.
+    Ask(String),
+}
+
+/// What a dictated sentence means.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dictated {
+    Write(String),
+    /// A sign that belongs right after the last word.
+    Sign(&'static str),
+    /// A key, as the plain-words engine takes it.
+    Press(&'static str),
+    Stop,
+}
+
+/// Said on their own, these are not text.
+pub fn dictated(said: &str) -> Option<Dictated> {
+    let said = said.trim();
+    let plain = said
+        .trim_end_matches(['.', ',', '?', '!'])
+        .to_ascii_lowercase();
+    Some(match plain.as_str() {
+        "" => return None,
+        "full stop" | "period" => Dictated::Sign("."),
+        "comma" => Dictated::Sign(","),
+        "question mark" => Dictated::Sign("?"),
+        "exclamation mark" => Dictated::Sign("!"),
+        // Enter by itself would send the message in many chats.
+        "new line" => Dictated::Press("shift+enter"),
+        "scratch that" | "undo that" => Dictated::Press("ctrl+z"),
+        "stop dictation" | "stop listening" => Dictated::Stop,
+        _ => Dictated::Write(said.to_string()),
+    })
 }
 
 /// A name as it would be said: words only.
@@ -170,6 +206,14 @@ impl Vocabulary {
                 return Some(Heard::Do(json!({"action": action, "target": name})));
             }
         }
+        // "Ask" and something after it. "ask" alone may be what a button says.
+        let asked = said
+            .get(..4)
+            .filter(|head| head.eq_ignore_ascii_case("ask "))
+            .and_then(|_| said.get(4..));
+        if let Some(question) = asked.map(str::trim).filter(|q| !q.is_empty()) {
+            return Some(Heard::Ask(question.to_string()));
+        }
         // Typing, opening a program and the like.
         Some(Heard::Do(json!({ "text": said })))
     }
@@ -226,10 +270,25 @@ mod tests {
             Some(Heard::Do(json!({ "text": typed })))
         );
         assert_eq!(v.understand("  "), None);
+        let asked = v.understand("Ask what this window is for");
+        assert_eq!(asked, Some(Heard::Ask("what this window is for".into())));
         assert_eq!(
             vocabulary(&[]).understand("help"),
             Some(Heard::Command(Command::Help))
         );
+    }
+
+    #[test]
+    fn dictation_tells_text_from_signs_and_keys() {
+        assert_eq!(dictated("Full stop."), Some(Dictated::Sign(".")));
+        assert_eq!(dictated("new line"), Some(Dictated::Press("shift+enter")));
+        assert_eq!(dictated("Stop dictation"), Some(Dictated::Stop));
+        let text = "The bus made a full stop";
+        assert_eq!(dictated(text), Some(Dictated::Write(text.into())));
+        assert_eq!(dictated(" "), None);
+        for key in ["shift+enter", "ctrl+z"] {
+            assert!(crate::phrase::combo(key).is_some(), "{key}");
+        }
     }
 
     #[test]
