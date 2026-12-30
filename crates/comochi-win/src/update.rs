@@ -17,12 +17,15 @@ use windows::Win32::System::Registry::{
 const MOST: usize = 64 << 20;
 const TIMEOUT_MS: i32 = 30_000;
 
-struct Handle(*mut c_void);
+pub(crate) struct Handle(pub(crate) *mut c_void);
 
 impl Handle {
-    fn new(raw: *mut c_void, what: &str) -> Result<Handle, String> {
+    pub(crate) fn new(raw: *mut c_void, what: &str) -> Result<Handle, String> {
         if raw.is_null() {
-            Err(format!("{what}: {}", windows::core::Error::from_thread().message()))
+            Err(format!(
+                "{what}: {}",
+                windows::core::Error::from_thread().message()
+            ))
         } else {
             Ok(Handle(raw))
         }
@@ -68,7 +71,12 @@ fn get(url: &str, accept: Option<&str>) -> Result<Vec<u8>, String> {
         WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
             .map_err(|e| failed("cannot set timeouts", e))?;
         let connection = Handle::new(
-            WinHttpConnect(session.0, &HSTRING::from(host), INTERNET_DEFAULT_HTTPS_PORT, 0),
+            WinHttpConnect(
+                session.0,
+                &HSTRING::from(host),
+                INTERNET_DEFAULT_HTTPS_PORT,
+                0,
+            ),
             &format!("cannot reach {host}"),
         )?;
         let request = Handle::new(
@@ -247,7 +255,11 @@ pub fn installer_switches(quiet: bool, everyone: bool) -> Vec<&'static str> {
         if quiet { "/VERYSILENT" } else { "/SILENT" },
         "/SUPPRESSMSGBOXES",
         "/NORESTART",
-        if everyone { "/ALLUSERS" } else { "/CURRENTUSER" },
+        if everyone {
+            "/ALLUSERS"
+        } else {
+            "/CURRENTUSER"
+        },
     ]
 }
 

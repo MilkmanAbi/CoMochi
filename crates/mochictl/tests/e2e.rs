@@ -975,3 +975,70 @@ fn takeover_uses_real_input() {
     assert!(!error, "{text}");
     fixture.expect("apply:under");
 }
+
+/// A pretend model server: one scripted reply per request.
+fn scripted_model(replies: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        for reply in replies {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length: ") {
+                    length = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            asked.push(String::from_utf8(body).unwrap());
+            let text = reply.to_string();
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                text.len()
+            )
+            .unwrap();
+        }
+        asked
+    });
+    (url, server)
+}
+
+#[test]
+fn a_small_model_fills_in_and_applies_a_form_through_simple_calls() {
+    let home = Home::quiet("simple");
+    let app = Fixture::start(&home, "simple");
+    let words = home.ok(&["screen", &app.title]);
+    assert!(words.contains("edit \"Name\""), "{words}");
+
+    let call = |arguments: Value| {
+        json!({"choices": [{"message": {"content": null, "tool_calls": [
+            {"id": "1", "type": "function",
+             "function": {"name": "do", "arguments": arguments.to_string()}}]}}]})
+    };
+    let (url, server) = scripted_model(vec![
+        call(json!({"action": "fill", "target": "name", "text": "Mochi"})),
+        call(json!({"action": "click", "target": "Aply"})),
+        call(json!({"action": "click", "target": "Apply"})),
+        json!({"choices": [{"message": {"content": "The form is applied."}}]}),
+    ]);
+    let said = home.ok(&[
+        "run", "--url", &url, "--model", "tiny", "--window", &app.title, "apply", "the", "form",
+        "for", "Mochi",
+    ]);
+    app.expect("apply:Mochi");
+    assert!(said.contains("The form is applied."), "{said}");
+    let asked = server.join().unwrap();
+    assert!(asked[2].contains("Did you mean"), "{}", asked[2]);
+    assert!(asked[3].contains("applied: Mochi"), "{}", asked[3]);
+    app.assert_not_foreground("a model's run");
+}

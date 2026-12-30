@@ -61,6 +61,8 @@ struct World {
     /// Pressing Apply opens another window.
     opens: bool,
     opened: bool,
+    /// What the button is called.
+    apply: String,
     /// The Apply button is not there.
     no_apply: bool,
     /// Grows when a test changes the window behind the engine's back.
@@ -101,6 +103,7 @@ impl Default for World {
             reads: 0,
             opens: false,
             opened: false,
+            apply: "Apply".into(),
             no_apply: false,
             activity: 0,
         }
@@ -161,7 +164,7 @@ impl Elements for Controls {
     fn name(&self, handle: u32) -> Option<String> {
         match handle {
             0 => Some("Name".into()),
-            1 => Some("Apply".into()),
+            1 => Some(self.0.borrow().apply.clone()),
             2 => Some(self.0.borrow().status.clone()),
             _ => None,
         }
@@ -298,7 +301,7 @@ impl Platform for Screen {
             edit,
             Node {
                 flags: Flags::FOCUSABLE,
-                ..part(Role::Button, "Apply", 1, Actions::INVOKE)
+                ..part(Role::Button, &w.apply, 1, Actions::INVOKE)
             },
             part(Role::Text, &w.status, 2, Actions::default()),
         ];
@@ -1953,4 +1956,89 @@ fn waiting_ends_with_the_text_the_time_or_a_refusal() {
     rig.world.borrow_mut().activity += 1;
     let response = rig.answer(&mut wait);
     assert!(!response.ok && response.joined_text().contains("denied"));
+}
+
+#[test]
+fn plain_words_do_things_and_show_what_is_there_now() {
+    let mut rig = Rig::new("plain", allow());
+    rig.world.borrow_mut().foreground = FORM;
+    let text = rig.ok("screen", json!({}));
+    assert!(text.starts_with("w1 form \"Form\""), "{text}");
+    assert!(text.contains("[1] edit \"Name\" (focused)"), "{text}");
+    assert!(text.contains("[2] button \"Apply\"") && text.contains("- waiting"));
+
+    let said = "fill name with Ada, then click the apply button";
+    let text = rig.ok("do", json!({"text": said}));
+    assert!(text.contains("\"Name\" is now \"Ada\"."), "{text}");
+    assert!(text.contains("Clicked \"Apply\"."), "{text}");
+    assert!(text.contains("- applied Ada"), "{text}");
+    // The structured form, with the slips small models make.
+    rig.ok("do", json!({"action": "Fill", "target": 1, "text": "Bo"}));
+    let text = rig.ok("do", json!({"action": "click", "target": "[2]"}));
+    assert!(text.contains("- applied Bo"), "{text}");
+    rig.log();
+    rig.ok("do", json!({"action": "press", "target": "control s"}));
+    assert!(rig.log().iter().any(|l| l == "key ctrl+s real"));
+    let text = rig.ok("do", json!({"text": "what windows are open"}));
+    assert!(
+        text.contains("w2") && !text.contains("secret title"),
+        "{text}"
+    );
+    let text = rig.ok("screen", json!({"find": "APP"}));
+    assert!(text.contains("Apply") && !text.contains("Name"), "{text}");
+}
+
+#[test]
+fn plain_mistakes_say_what_to_do_instead() {
+    let mut rig = Rig::new("plain-wrong", allow());
+    rig.world.borrow_mut().foreground = FORM;
+    rig.fails(
+        "do",
+        json!({"action": "click", "target": "Aply"}),
+        "Did you mean [2] button \"Apply\"?\nNext: the same with target=2",
+    );
+    rig.fails(
+        "do",
+        json!({"action": "click"}),
+        "Next: do action=click target=",
+    );
+    rig.fails("do", json!({"action": "fly"}), "one of click, type");
+    rig.fails("do", json!({"text": "make tea"}), "Next: ");
+    rig.fails("screen", json!({"window": "Excel"}), "Open windows:\nw");
+    // What was done before a mistake is said too.
+    let e = rig.fails(
+        "do",
+        json!({"text": "fill Name with x then click Nope"}),
+        "Then it stopped: ",
+    );
+    assert!(e.contains("is now \"x\""), "{e}");
+    // The rules of `act` still hold.
+    rig.world.borrow_mut().stop_during_next = true;
+    rig.call("do", json!({"text": "click Apply"}));
+    rig.fails("do", json!({"text": "click Apply"}), "stop");
+}
+
+#[test]
+fn a_press_that_cannot_be_undone_asks_the_person_each_time() {
+    let mut rig = Rig::new("plain-risky", allow());
+    rig.world.borrow_mut().foreground = FORM;
+    rig.world.borrow_mut().apply = "Send".into();
+    rig.person.will(&[Answer::Session]);
+    rig.ok("do", json!({"action": "click", "target": "Send"}));
+    let asked = rig.person.asked();
+    assert!(
+        matches!(&asked[..], [Question::Risky { what, .. }] if what == "press \"Send\""),
+        "{asked:?}"
+    );
+    rig.log();
+    // By number, by "press", or in a sentence: the same question.
+    for call in [
+        json!({"action": "click", "target": 2}),
+        json!({"action": "press", "target": "Send"}),
+        json!({"text": "open send"}),
+    ] {
+        rig.fails("do", call, "denied: the person said no");
+        assert_eq!(rig.person.asked().len(), 1);
+    }
+    assert!(!rig.log().iter().any(|l| l.starts_with("press")));
 }

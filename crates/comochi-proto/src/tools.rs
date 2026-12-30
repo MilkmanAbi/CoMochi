@@ -114,6 +114,30 @@ pub fn definitions() -> Value {
     ])
 }
 
+/// Two tools with flat arguments, for models too small for the full set.
+pub fn simple() -> Value {
+    json!([
+        {
+            "name": "screen",
+            "description": "See the current window as a numbered list of controls.",
+            "inputSchema": {"type": "object", "properties": {
+                "window": {"type": "string", "description": "a window or program name; leave out for the current one"},
+                "find": {"type": "string", "description": "only show what contains this"}
+            }},
+            "annotations": {"readOnlyHint": true}
+        },
+        {
+            "name": "do",
+            "description": "Do one thing in the current window, then see it again. Examples: action=open target=notepad. action=click target=3. action=type target=5 text=hello. action=press target=enter.",
+            "inputSchema": {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["click", "type", "fill", "press", "scroll", "open", "switch", "wait", "right_click", "double_click"]},
+                "target": {"type": "string", "description": "a number from the list or a name; for press a key; for scroll up or down; for open a program or web address"},
+                "text": {"type": "string", "description": "the words to type or fill in"}
+            }, "required": ["action"]}
+        }
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +156,16 @@ mod tests {
         let size = tools.to_string().len();
         // About 1,100 tokens for eight tools; detail belongs in the guide.
         assert!(size < 5200, "tool definitions grew to {size} characters");
+
+        let simple = simple();
+        let names: Vec<&str> = simple
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, method::SIMPLE);
+        let size = simple.to_string().len();
+        assert!(size < 1400, "the small tools grew to {size} characters");
     }
 }

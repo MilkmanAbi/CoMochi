@@ -53,6 +53,12 @@ fn text(question: &Question) -> Text {
             yes: ALLOW,
             no: "Deny",
         },
+        Question::Risky { app, what } => Text {
+            heading: format!("Let an agent {what} in {app}?"),
+            body: "This may not be possible to undo.".into(),
+            yes: &[(SESSION, "Yes, this once")],
+            no: "No",
+        },
         Question::Resume => Text {
             heading: "You stopped the agent. Let it continue?".into(),
             body: "It will not click or type until you allow it.".into(),

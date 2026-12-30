@@ -8,6 +8,7 @@
 //! | `act.rs` | `act` |
 //! | `control.rs` | `mode`, `awake`, `status`, `hello`, `desktop` |
 //! | `assist.rs` | `assist` |
+//! | `plain.rs` | `do`, `screen` |
 //! | `waiting.rs` | `state` with `wait` |
 //! | `notify.rs` | `notify`, and CoMochi's own notices |
 
@@ -18,6 +19,7 @@ mod control;
 mod guide;
 mod notify;
 mod observe;
+mod plain;
 mod waiting;
 
 use crate::approval::{Approvals, Prompt};
@@ -103,6 +105,8 @@ struct Session {
     /// A narrower app list the caller asked for.
     only: Option<Vec<String>>,
     release_on_disconnect: bool,
+    /// The window plain calls are about when they name none.
+    current: Option<u64>,
     last_used: Instant,
 }
 
@@ -324,6 +328,8 @@ impl Engine {
             method::LOOK,
             method::ACT,
             method::ASSIST,
+            method::DO,
+            method::SCREEN,
         ];
         if self.mode() == Mode::Separate && forwarded.contains(&method) {
             if let Some(separate) = &mut self.separate {
@@ -345,6 +351,8 @@ impl Engine {
             method::LOOK => self.look(&call, params),
             method::ACT => self.act(&call, params),
             method::ASSIST => self.assist(&call, params),
+            method::DO => self.plain(&call, params),
+            method::SCREEN => self.screen(&call, params),
             method::NOTIFY => self.notify(&call, params),
             method::GUIDE => self.guide(&call, params),
             method::MODE => self.mode_call(&call, params),
@@ -386,6 +394,7 @@ impl Engine {
                 host: Vec::new(),
                 only: None,
                 release_on_disconnect: false,
+                current: None,
                 last_used: Instant::now(),
             })
     }

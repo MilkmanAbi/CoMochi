@@ -25,6 +25,7 @@ pub mod launch;
 pub mod memory;
 pub mod model;
 pub mod notify;
+pub mod phrase;
 pub mod picture;
 pub mod platform;
 pub mod policy;

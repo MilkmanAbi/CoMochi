@@ -12,6 +12,8 @@ pub enum Question {
     App { app: String, view_only: bool },
     /// May power-plan settings be changed (and later put back) to stay awake?
     PowerSettings { detail: String },
+    /// A press that cannot be taken back, wanted by a plain-words agent.
+    Risky { app: String, what: String },
     /// The person pressed the stop key; may the agent act again?
     Resume,
 }

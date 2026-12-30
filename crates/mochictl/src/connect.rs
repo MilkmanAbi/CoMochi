@@ -15,6 +15,10 @@ pub enum Agent {
     Claude,
     Codex,
     Gemini,
+    /// GitHub Copilot, in VS Code or on the command line
+    Copilot,
+    /// A small model on this PC
+    Local,
     /// Any other MCP client, or an agent that only runs commands
     Other,
 }
@@ -56,6 +60,31 @@ pub fn instructions(agent: Agent, program: &Path) -> String {
             "{why}\n\n1. Command line (recommended): {plain}\n\n2. MCP:\n  \
              gemini mcp add --scope user comochi \"{path}\" mcp"
         ),
+        Agent::Copilot => {
+            let server = json!({
+                "name": "comochi",
+                "command": program.to_string_lossy(),
+                "args": ["mcp"]
+            });
+            // PowerShell hands a program its arguments with inner quotes lost
+            // unless they are escaped.
+            let server = server.to_string().replace('"', "\\\"");
+            format!(
+                "{why}\n\n1. Command line (recommended): {plain}\n\n2. MCP:\n  \
+                 Copilot in VS Code:\n    code --add-mcp '{server}'\n  \
+                 Copilot CLI:\n    copilot mcp add comochi -- \"{path}\" mcp\n\n\
+                 With a small model behind Copilot, use `mcp --simple`: two easy tools \
+                 instead of nine."
+            )
+        }
+        Agent::Local => format!(
+            "A model running on this PC (Ollama, LM Studio, llama.cpp, or anything with an \
+             OpenAI-compatible address):\n\n1. Command line (recommended): let CoMochi run \
+             it.\n  & \"{path}\" run \"open notepad and type hello\"\n  \
+             Add --url and --model to choose. Nothing leaves this PC.\n\n2. MCP, in a client \
+             that runs local models: two simple tools instead of nine.\n  \"{path}\" mcp \
+             --simple"
+        ),
         Agent::Other => {
             let config = json!({"mcpServers": {"comochi": {
                 "command": program.to_string_lossy(),
@@ -77,7 +106,14 @@ mod tests {
     #[test]
     fn every_agent_is_offered_the_command_line_first_and_mcp_second() {
         let program = Path::new(r"C:\tools\mochictl.exe");
-        for agent in [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Other] {
+        for agent in [
+            Agent::Claude,
+            Agent::Codex,
+            Agent::Gemini,
+            Agent::Copilot,
+            Agent::Local,
+            Agent::Other,
+        ] {
             let text = instructions(agent, program);
             let cli = text
                 .find("Command line (recommended)")

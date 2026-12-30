@@ -7,6 +7,8 @@ mod commands;
 mod connect;
 mod link;
 #[cfg(windows)]
+mod run;
+#[cfg(windows)]
 mod update;
 
 use clap::Parser;
@@ -75,13 +77,48 @@ fn run(cli: Cli) -> Result<ExitCode, Failure> {
     let home = paths::home().ok_or_else(|| unavailable("no data folder (LOCALAPPDATA)"))?;
     let daemon = sibling("mochid").map_err(unavailable)?;
 
-    if matches!(cli.command, Command::Mcp) {
+    if let Command::Mcp { simple } = &cli.command {
+        let profile = if *simple {
+            comochi_mcp::Profile::Simple
+        } else {
+            comochi_mcp::Profile::Full
+        };
         let session = cli
             .session
             .unwrap_or_else(|| format!("mcp-{}", std::process::id()));
         let mut link = link::Link::new(home, daemon, session, cli.only);
         let input = std::io::stdin().lock();
-        comochi_mcp::serve(&mut link, input, std::io::stdout()).map_err(|e| (1, e.to_string()))?;
+        comochi_mcp::serve(&mut link, profile, input, std::io::stdout())
+            .map_err(|e| (1, e.to_string()))?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(windows)]
+    if let Command::Run {
+        task,
+        window,
+        url,
+        model,
+        turns,
+        remote,
+    } = &cli.command
+    {
+        let session = cli
+            .session
+            .unwrap_or_else(|| format!("run-{}", std::process::id()));
+        let mut link = link::Link::new(home, daemon, session, cli.only);
+        let mut server =
+            run::Server::find(url.as_deref(), model.as_deref(), *remote).map_err(|e| (1, e))?;
+        say(&format!("using {}", server.describe()));
+        let answer = run::carry_out(
+            &task.join(" "),
+            window.as_deref(),
+            *turns,
+            &mut |body| server.chat(body),
+            &mut |name, params| comochi_mcp::Daemon::call(&mut link, name, params),
+            &mut |line| say(line),
+        )
+        .map_err(|e| (1, e))?;
+        say(&answer);
         return Ok(ExitCode::SUCCESS);
     }
     let session = cli.session.unwrap_or_else(|| "cli".into());

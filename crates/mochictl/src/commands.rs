@@ -126,6 +126,43 @@ pub enum Command {
         #[arg(long)]
         follow: bool,
     },
+    /// Do something in plain words: do "click save", do "type hi into Name"
+    Do {
+        /// What to do; join several with "then"
+        #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
+        words: Vec<String>,
+        /// A window or program name [default: the last one used, or in front]
+        #[arg(long)]
+        window: Option<String>,
+    },
+    /// The current window as a short numbered list, for use with `do`
+    Screen {
+        window: Option<String>,
+        /// Only what contains this
+        #[arg(long)]
+        find: Option<String>,
+    },
+    /// Let a model on this PC do a task: run "open notepad and write a poem"
+    Run {
+        #[arg(required = true, num_args = 1..)]
+        task: Vec<String>,
+        /// The window to start in [default: the one in front]
+        #[arg(long)]
+        window: Option<String>,
+        /// Its OpenAI-compatible address [default: Ollama, LM Studio or
+        /// llama.cpp, whichever is running]
+        #[arg(long)]
+        url: Option<String>,
+        /// The model's name [default: the first the server lists]
+        #[arg(long)]
+        model: Option<String>,
+        /// Most turns before giving up
+        #[arg(long, default_value_t = 25)]
+        turns: u32,
+        /// Allow an address outside this PC: what is on screen is sent there
+        #[arg(long)]
+        remote: bool,
+    },
     /// Click an element (ref) or a pixel of the last picture (@x,y)
     Click {
         w: String,
@@ -266,7 +303,11 @@ pub enum Command {
         quiet: bool,
     },
     /// Serve the Model Context Protocol over input and output
-    Mcp,
+    Mcp {
+        /// Two simple tools instead of nine, for small models
+        #[arg(long)]
+        simple: bool,
+    },
 }
 
 /// An API call.
@@ -404,6 +445,20 @@ impl Command {
                     ]),
                 )
             }
+            Command::Do { words, window } => plan(
+                method::DO,
+                given(vec![
+                    ("text", Some(json!(words.join(" ")))),
+                    ("window", window.clone().map(Value::from)),
+                ]),
+            ),
+            Command::Screen { window, find } => plan(
+                method::SCREEN,
+                given(vec![
+                    ("window", window.clone().map(Value::from)),
+                    ("find", find.clone().map(Value::from)),
+                ]),
+            ),
             Command::Click { w, target, button } => {
                 let mut step = vec![json!("click"), json!(target)];
                 step.extend(button.clone().map(Value::from));
@@ -497,7 +552,8 @@ impl Command {
             | Command::Skill
             | Command::Connect { .. }
             | Command::Update { .. }
-            | Command::Mcp => Err("not a daemon call".into()),
+            | Command::Run { .. }
+            | Command::Mcp { .. } => Err("not a daemon call".into()),
         }
     }
 }

@@ -30,6 +30,7 @@ pub mod banner;
 pub mod capture;
 pub mod dialog;
 pub mod focus;
+pub mod http;
 pub mod input;
 pub mod lens;
 pub mod logging;
