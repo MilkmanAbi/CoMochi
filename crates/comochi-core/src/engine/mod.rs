@@ -42,6 +42,8 @@ pub use waiting::Waiting;
 
 /// Old sessions are dropped beyond this many.
 const MAX_SESSIONS: usize = 64;
+/// How long what a departed session drew stays, when it asked to keep it.
+const KEPT_FOR: Duration = Duration::from_secs(90);
 
 pub struct Backends {
     pub platform: Box<dyn Platform>,
@@ -106,6 +108,8 @@ struct Session {
     /// A narrower app list the caller asked for.
     only: Option<Vec<String>>,
     release_on_disconnect: bool,
+    /// When a session that keeps its drawings went: they go a while after.
+    departed: Option<Instant>,
     /// The window plain calls are about when they name none.
     current: Option<u64>,
     last_used: Instant,
@@ -288,10 +292,14 @@ impl Engine {
 
     /// A client connection closed.
     pub fn disconnected(&mut self, session: &str) {
-        let Some(state) = self.sessions.get(session) else {
+        let Some(state) = self.sessions.get_mut(session) else {
             return;
         };
-        if state.release_on_disconnect {
+        if !state.release_on_disconnect {
+            // What it drew stays a while, for the person to see; the screen
+            // under it may change, so not for ever.
+            state.departed = Some(Instant::now());
+        } else {
             self.keeper.abandon(session, Instant::now());
             self.clear_overlays_of(session);
             self.drop_cards_of(session);
@@ -307,7 +315,24 @@ impl Engine {
 
     /// Call every few seconds.
     pub fn tick(&mut self) {
-        self.keeper.tick(Instant::now());
+        self.tick_at(Instant::now());
+    }
+
+    /// `tick`, as at a given time.
+    pub fn tick_at(&mut self, now: Instant) {
+        self.keeper.tick(now);
+        let faded: Vec<String> = self
+            .sessions
+            .iter_mut()
+            .filter(|(_, s)| s.departed.is_some_and(|t| now >= t + KEPT_FOR))
+            .map(|(name, s)| {
+                s.departed = None;
+                name.clone()
+            })
+            .collect();
+        for name in faded {
+            self.clear_overlays_of(&name);
+        }
         self.collect_replies();
         self.drive_guide();
         self.watch_prompts();
@@ -440,7 +465,8 @@ impl Engine {
         let seed = name.bytes().fold(self.seed, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
         });
-        self.sessions
+        let session = self
+            .sessions
             .entry(name.to_string())
             .or_insert_with(|| Session {
                 memory: Memory::new(seed),
@@ -448,9 +474,13 @@ impl Engine {
                 host: Vec::new(),
                 only: None,
                 release_on_disconnect: false,
+                departed: None,
                 current: None,
                 last_used: Instant::now(),
-            })
+            });
+        // Back again: it is there to clear its own drawings.
+        session.departed = None;
+        session
     }
 
     /// Applies policy for an app and the access the call needs.

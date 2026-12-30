@@ -1268,6 +1268,38 @@ fn assist_shows_tells_and_waits_for_the_person() {
 }
 
 #[test]
+fn a_session_that_keeps_its_drawings_loses_them_a_while_after_it_goes() {
+    let mut rig = Rig::new("kept", allow());
+    rig.call_as("a", "hello", json!({}));
+    rig.call_as("a", "apps", json!({}));
+    rig.call_as("a", "state", json!({"w": 1}));
+    let drawn = rig.call_as("a", "assist", json!({"w": 1, "steps": ["arrow 2 'Here'"]}));
+    assert!(drawn.ok, "{}", drawn.joined_text());
+    rig.log();
+    rig.engine.disconnected("a");
+    let now = std::time::Instant::now();
+    rig.engine.tick_at(now + std::time::Duration::from_secs(5));
+    assert!(!rig.log().contains(&"draw []".to_string()), "still shown");
+    rig.engine.tick_at(now + std::time::Duration::from_secs(91));
+    assert!(
+        rig.log().contains(&"draw []".to_string()),
+        "gone after a while"
+    );
+    // One that comes back in time keeps them until it clears them itself.
+    rig.call_as("b", "hello", json!({}));
+    rig.call_as("b", "apps", json!({}));
+    rig.call_as("b", "state", json!({"w": 1}));
+    let drawn = rig.call_as("b", "assist", json!({"w": 1, "steps": ["arrow 2 'Here'"]}));
+    assert!(drawn.ok, "{}", drawn.joined_text());
+    rig.engine.disconnected("b");
+    rig.call_as("b", "hello", json!({}));
+    rig.log();
+    rig.engine
+        .tick_at(now + std::time::Duration::from_secs(200));
+    assert!(!rig.log().contains(&"draw []".to_string()), "came back");
+}
+
+#[test]
 fn passwords_are_never_read_aloud_and_pointing_is_not_for_background() {
     let mut quiet = Rig::new(
         "assist-bg",
