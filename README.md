@@ -13,6 +13,10 @@ to share the machine, and without burning tokens on screenshots. It is built
 especially to help people who find computers hard: the agent can show and tell,
 not only click.
 
+**[Watch the demo video on YouTube](https://youtu.be/lFV5gOXVwLY)** (3:41): assistance mode, agentic mode and a tour of the features.
+
+[![CoMochi demo video](https://img.youtube.com/vi/lFV5gOXVwLY/hqdefault.jpg)](https://youtu.be/lFV5gOXVwLY)
+
 - Works with any agent: as an **MCP server**, or as a **command line** for agents
   that can only run commands. Both are the same calls with the same replies.
 - **Four ways of sharing the PC**: take over the screen, hands-off, background,
