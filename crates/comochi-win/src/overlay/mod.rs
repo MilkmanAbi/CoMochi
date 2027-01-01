@@ -15,7 +15,7 @@ use draw::Painter;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
-use windows::core::{w, PCWSTR};
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
@@ -24,14 +24,14 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{
-    NotificationKind_Other, NotificationProcessing_ImportantAll, UiaHostProviderFromHwnd,
-    UiaRaiseNotificationEvent,
+    NotificationKind_Other, NotificationProcessing_ImportantAll, NotifyWinEvent,
+    UiaHostProviderFromHwnd, UiaRaiseNotificationEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, PeekMessageW, RegisterClassW, SetPropW,
-    ShowWindow, UpdateLayeredWindow, MSG, PM_REMOVE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    SetWindowTextW, ShowWindow, UpdateLayeredWindow, CHILDID_SELF, EVENT_OBJECT_LIVEREGIONCHANGED,
+    MSG, OBJID_CLIENT, PM_REMOVE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 /// The overlay window's class, so tests and tools can find it.
@@ -296,7 +296,54 @@ fn render(
     }
 }
 
+/// Windows that hold announcements, used in turn: a screen reader reads the
+/// words a moment later, when the next ones may already be there.
+const VOICES: usize = 4;
+
+thread_local! {
+    static SAID: std::cell::RefCell<(Vec<HWND>, usize)> =
+        const { std::cell::RefCell::new((Vec::new(), 0)) };
+}
+
+/// Tells NVDA. It passes over notifications from any program but the one in
+/// front, which CoMochi never is, but listens to live regions of windows that
+/// stay on top. The window is never shown.
+fn tell_live(text: &str) {
+    SAID.with_borrow_mut(|(windows, next)| unsafe {
+        if windows.len() < VOICES {
+            let made = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            );
+            windows.extend(made);
+        }
+        let Some(&window) = windows.get(*next % windows.len().max(1)) else {
+            return;
+        };
+        *next = (*next + 1) % VOICES;
+        if SetWindowTextW(window, &HSTRING::from(text)).is_ok() {
+            NotifyWinEvent(
+                EVENT_OBJECT_LIVEREGIONCHANGED,
+                window,
+                OBJID_CLIENT.0,
+                CHILDID_SELF as i32,
+            );
+        }
+    });
+}
+
 fn announce_now(window: HWND, text: &str) {
+    tell_live(text);
     unsafe {
         if let Ok(provider) = UiaHostProviderFromHwnd(window) {
             let _ = UiaRaiseNotificationEvent(

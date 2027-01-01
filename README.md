@@ -34,6 +34,13 @@ not only click.
 - **Makes it easier to see and understand**: one control shown larger beside
   itself, everything else dimmed, plain words laid over a confusing message,
   and a "what's this?" key (Ctrl+Alt+H) that asks the agent.
+- **Asks "What do you find hard?"** the first time, and turns on the tools that
+  help. No AI and no account needed ([setup](docs/app.md#first-time-setup)).
+- **Shows what it did**: *What changed?* lists what was pressed, what changed on
+  screen and how to put it back, and says so when it saw no change. *Where was I?*
+  helps after a break.
+- **For people who cannot hear the PC**: one key opens Windows' Live Captions, and
+  a still card shows when a program flashes for attention, until it is answered.
 - **Talks to the person** (`notify`): progress, questions with buttons, "I need
   your help", "only you can do this", as ordinary Windows notifications.
   Stop on one, or Ctrl+Alt+Space at any time, stops the agent.
@@ -46,7 +53,8 @@ not only click.
   whole screen. Offline by default apart from dictation, and off until you turn
   it on.
 - **Talk to an AI by voice**, which sees and uses your windows and answers aloud:
-  Claude Code or a model on this PC, once you choose one.
+  Claude Code, Codex, a model on this PC, any online AI you have a key for, or your
+  own program, once you choose one.
 - **Small local models can drive it**: two tools in plain words instead of nine,
   or `mochictl run "open notepad and type hello"` with a model on your own PC.
 - Can **keep the PC awake** while the agent works, and puts power settings back
@@ -89,7 +97,8 @@ The programs are in `target\release`; keep them together in one folder.
 |---|---|
 | `mochictl.exe` | The command line, and the MCP server (`mochictl mcp`) |
 | `mochid.exe` | The background daemon. Started automatically when needed |
-| `comochi-desktop.exe` | The tray icon, and the viewer for the separate desktop |
+| `comochi-desktop.exe` | The app window, the tray icon, and the viewer for the separate desktop |
+| `comochi-practice.exe` | A pretend email to practise in; nothing in it is sent |
 
 Connect an agent by asking for the lines to run:
 
@@ -182,6 +191,12 @@ to misbehave.
 - **Open by default.** Agents use any app without asking, including File
   Explorer, terminals and shells. That is what most people expect of an agent
   on their own PC. Rules are checked before every step.
+- **Asks before what cannot be taken back.** A press on a control named Send,
+  Delete, Pay, Submit and the like waits for your yes, in a dialog the agent
+  cannot answer, whichever tool it uses. So does Enter when such a button is on
+  screen. It goes by the control's English name, so an unnamed or oddly named
+  button, or one in another language, is not caught. `"confirm": "allow"` turns
+  it off.
 - **Always off limits**, whatever the settings: security prompts (UAC,
   credential boxes, the lock screen), password managers, CoMochi itself, and
   the agent's own host program and the processes that launched it.
@@ -219,7 +234,7 @@ to misbehave.
 - A very large page is read up to 4000 elements and marked `(tree truncated)`.
 - Stopping with Esc, pausing when you touch the machine in hands-off mode, and
   the tray menu have **not been tried by hand** yet. Speech and chimes have not
-  been listened to, and nothing has yet been tried with Narrator or NVDA running.
+  been listened to, and only guides and spoken hints have been tried with NVDA, nothing with Narrator.
 - Background mode is the most restricted: many apps ignore input sent to
   background windows, and CoMochi refuses rather than guess.
 - The separate desktop uses a Windows child session. Windows may ask you to sign

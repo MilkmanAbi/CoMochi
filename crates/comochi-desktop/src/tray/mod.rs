@@ -21,6 +21,9 @@ use std::time::Duration;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+};
 use windows::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -37,6 +40,10 @@ const TIMER: usize = 1;
 /// Whether a daily update check is due, hourly.
 const UPDATE_TIMER: usize = 2;
 const ICON: u32 = 1;
+/// The shortcut that calls the mochi.
+const CALL: i32 = 1;
+/// The one to talk to it.
+const TALK: i32 = 2;
 
 struct State {
     home: PathBuf,
@@ -198,7 +205,7 @@ fn choose(window: HWND) {
         return;
     };
     match choice {
-        Choice::App(tab) => app::open(home, tab),
+        Choice::App(tab) => open_app(home, tab),
         Choice::Buddy(true) => buddy::show(home),
         Choice::Buddy(false) => buddy::hide(),
         Choice::BuddySize(width) => buddy::resize(width),
@@ -255,9 +262,18 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         REFRESH | WM_TIMER => refresh(window),
         OPEN => {
             if let Some(home) = with(|s| s.home.clone()) {
-                app::open(home, w.0.into());
+                open_app(home, w.0.into());
             }
             return LRESULT(OPENED);
+        }
+        WM_HOTKEY => {
+            if let Some(home) = with(|s| s.home.clone()) {
+                if w.0 == TALK as usize {
+                    buddy::talk_to(home);
+                } else {
+                    buddy::call(home, true);
+                }
+            }
         }
         viewer::QUIT => unsafe {
             let _ = DestroyWindow(window);
@@ -270,6 +286,29 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
     LRESULT(0)
+}
+
+/// Closes the icon and everything with it, from any thread.
+pub fn quit(home: &Path) {
+    let Ok(pipe) = comochi_ipc::pipe_name(home) else {
+        return;
+    };
+    let class = HSTRING::from(viewer::window_class(&pipe).replace("Viewer", "Tray"));
+    // SAFETY: a message with no pointers, to a window that may even have gone.
+    unsafe {
+        if let Ok(tray) = FindWindowW(&class, None) {
+            let _ = PostMessageW(Some(tray), viewer::QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// The app; the first time, the mochi instead, which asks what would help.
+fn open_app(home: PathBuf, tab: Tab) {
+    if app::setup_done(&home) {
+        app::open(home, tab);
+    } else {
+        buddy::welcome(home);
+    }
 }
 
 /// Has the icon that is already there open the app.
@@ -349,11 +388,24 @@ pub fn run(home: PathBuf, tab: Option<Tab>) -> Result<(), String> {
             look: Look::Plain,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
         }));
-        if let Some(home) = with(|s| s.home.clone()).filter(|h| buddy::wanted(h)) {
-            buddy::show(home);
+        // The M of mochi.
+        let held = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+        for (id, key, name) in [(CALL, b'M', buddy::KEYS), (TALK, b'T', buddy::TALK_KEYS)] {
+            if RegisterHotKey(Some(window), id, held, u32::from(key)).is_err() {
+                eprintln!("tray: another program uses {name}");
+            }
         }
-        if let (Some(home), Some(tab)) = (with(|s| s.home.clone()), tab) {
-            app::open(home, tab);
+        if let Some(home) = with(|s| s.home.clone()) {
+            if !app::setup_done(&home) {
+                buddy::welcome(home);
+            } else {
+                if buddy::wanted(&home) {
+                    buddy::show(home.clone());
+                }
+                if let Some(tab) = tab {
+                    open_app(home, tab);
+                }
+            }
         }
         let status = with(|s| query(&s.home)).flatten();
         with(|s| s.status = status);

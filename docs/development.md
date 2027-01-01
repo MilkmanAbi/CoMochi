@@ -28,7 +28,7 @@ only when you set `COMOCHI_REAL_INPUT=1`; the screen must be unlocked.
 `cargo test -p comochi-win -- --ignored` also checks the scheduled-task launcher
 used by the separate desktop (build `comochi-testapp` first).
 
-Not covered by automatic tests: the approval dialog, the Esc key and pausing on
+Not covered by automatic tests: real speech into a microphone, the Esc key and pausing on
 your input (they need your own keyboard), power-plan changes on a real machine,
 and a full separate desktop. Check those by hand after changing them.
 

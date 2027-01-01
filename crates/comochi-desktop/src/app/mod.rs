@@ -7,27 +7,36 @@
 //! page asks for things by message; `requests` carries them out.
 
 mod connect;
+mod pages;
 mod requests;
 mod startup;
+mod tasks;
 mod window;
 
+pub use requests::{eyes, setup_done, setup_finished, speak, speaks, use_assistant};
 pub use window::{open, picture, Look};
 
 /// Which part of the page to show first.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tab {
+    /// The mochi asks what the person wants to do.
     #[default]
+    Start,
     Controls,
     Connect,
     Chat,
+    /// The chat, where the person chooses who answers.
+    Who,
 }
 
 impl From<usize> for Tab {
     fn from(number: usize) -> Tab {
         match number {
-            1 => Tab::Connect,
-            2 => Tab::Chat,
-            _ => Tab::Controls,
+            1 => Tab::Controls,
+            2 => Tab::Connect,
+            3 => Tab::Chat,
+            4 => Tab::Who,
+            _ => Tab::Start,
         }
     }
 }
@@ -35,14 +44,16 @@ impl From<usize> for Tab {
 impl Tab {
     pub fn name(self) -> &'static str {
         match self {
+            Tab::Start => "start",
             Tab::Controls => "controls",
             Tab::Connect => "connect",
             Tab::Chat => "chat",
+            Tab::Who => "who",
         }
     }
 
     pub fn named(name: &str) -> Option<Tab> {
-        [Tab::Controls, Tab::Connect, Tab::Chat]
+        [Tab::Start, Tab::Controls, Tab::Connect, Tab::Chat, Tab::Who]
             .into_iter()
             .find(|t| t.name() == name)
     }

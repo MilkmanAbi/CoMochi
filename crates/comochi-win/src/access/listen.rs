@@ -24,7 +24,6 @@ const WHOLE: u32 = u32::MAX;
 pub enum From {
     Microphone,
     /// A recording, for tests.
-    #[cfg_attr(not(test), allow(dead_code))]
     File(PathBuf),
 }
 
@@ -32,6 +31,10 @@ pub enum From {
 pub enum For<'a> {
     /// A wish: names on screen, verbs and commands.
     Wish(&'a Vocabulary),
+    /// One of these names and nothing else.
+    OneOf(&'a Vocabulary),
+    /// Being called by name, out of all the talk in the room.
+    Name(&'a Vocabulary),
     /// Anything at all.
     Speech,
     /// Anything, and the words that steer dictation.
@@ -149,6 +152,52 @@ fn fill(grammar: &ISpRecoGrammar, vocabulary: &Vocabulary) -> windows::core::Res
         builder.Commit(0)?;
         grammar.SetRuleState(PCWSTR::null(), std::ptr::null_mut(), SPRS_ACTIVE)
     }
+}
+
+fn fill_names(grammar: &ISpRecoGrammar, vocabulary: &Vocabulary) -> windows::core::Result<()> {
+    let builder: ISpGrammarBuilder = grammar.cast()?;
+    let mut start = SPSTATEHANDLE::default();
+    let attributes = (SPRAF_TopLevel.0 | SPRAF_Active.0 | SPRAF_Dynamic.0) as u32;
+    unsafe { builder.GetRule(PCWSTR::null(), 1, attributes, true, &mut start)? };
+    let rules = Rules { builder: &builder };
+    for (name, _) in &vocabulary.names {
+        let _ = rules.words(start, NOWHERE, name);
+    }
+    unsafe {
+        builder.Commit(0)?;
+        grammar.SetRuleState(PCWSTR::null(), std::ptr::null_mut(), SPRS_ACTIVE)
+    }
+}
+
+/// Which of these was said, as it is really called.
+pub fn choose(
+    from: &From,
+    vocabulary: &Vocabulary,
+    patience: Duration,
+    stop: &AtomicBool,
+) -> Result<Option<String>, String> {
+    let mut said = None;
+    hear(from, &For::OneOf(vocabulary), patience, stop, |sentence| {
+        said = sentence.and_then(|s| vocabulary.named(&s).map(String::from));
+        // A cough is not an answer.
+        said.is_none().then_some(patience)
+    })?;
+    Ok(said)
+}
+
+/// Waits to be called by one of these names. Whether it was.
+pub fn called(
+    from: &From,
+    names: &Vocabulary,
+    patience: Duration,
+    stop: &AtomicBool,
+) -> Result<bool, String> {
+    let mut called = false;
+    hear(from, &For::Name(names), patience, stop, |sentence| {
+        called = sentence.is_some_and(|s| names.named(&s).is_some());
+        (!called).then_some(patience)
+    })?;
+    Ok(called)
 }
 
 /// The sentence said, or none if nothing was understood in time.
@@ -344,6 +393,9 @@ pub fn hear(
         let grammar = context.CreateGrammar(1).map_err(wrong)?;
         match expect {
             For::Wish(vocabulary) => fill(&grammar, vocabulary).map_err(wrong)?,
+            For::OneOf(names) | For::Name(names) => {
+                fill_names(&grammar, names).map_err(wrong)?;
+            }
             For::Speech | For::Dictation => {
                 grammar
                     .LoadDictation(PCWSTR::null(), SPLO_STATIC)
@@ -351,6 +403,19 @@ pub fn hear(
                     .map_err(wrong)?;
             }
         }
+        // Other talk is heard as other talk, or everything would sound like the
+        // name after a while.
+        let _others = match expect {
+            For::Name(_) => {
+                let others = context.CreateGrammar(2).map_err(wrong)?;
+                others
+                    .LoadDictation(PCWSTR::null(), SPLO_STATIC)
+                    .and_then(|()| others.SetDictationState(SPRS_ACTIVE))
+                    .map_err(wrong)?;
+                Some(others)
+            }
+            _ => None,
+        };
         let mut until = Instant::now() + patience;
         // Someone in the middle of a sentence is not cut off, within reason.
         let mut speaking: Option<Instant> = None;
@@ -367,6 +432,12 @@ pub fn hear(
                     }
                     _ => None,
                 };
+                let doubtful = matches!(expect, For::Name(_))
+                    && result.as_ref().is_some_and(|r| !sure(r).unwrap_or(false));
+                if doubtful {
+                    speaking = None;
+                    continue;
+                }
                 if kind == SPEI_RECOGNITION.0 || steered.is_some() {
                     let said = match (steered, result) {
                         (Some(words), _) => words,
@@ -448,6 +519,66 @@ mod tests {
             voice.Speak(&HSTRING::from(text), 0, None)?;
             stream.Close()
         }
+    }
+
+    #[test]
+    fn a_spoken_answer_is_one_of_the_choices() {
+        let _ = crate::init();
+        let answers = ["North", "East (S$5)", "West"].map(String::from);
+        let names = Vocabulary::choices(&answers);
+        let file = std::env::temp_dir().join(format!("comochi-chose-{}.wav", std::process::id()));
+        for (said, meant) in [
+            ("North", Some("North")),
+            ("West", Some("West")),
+            ("the weather in Paris was lovely yesterday evening", None),
+        ] {
+            if record(said, &file).is_err() {
+                eprintln!("skipped: no voice on this computer");
+                return;
+            }
+            let from = From::File(file.clone());
+            let stop = AtomicBool::new(false);
+            match choose(&from, &names, Duration::from_secs(5), &stop) {
+                Err(e) if e.contains("not installed") => return,
+                heard => assert_eq!(heard.unwrap().as_deref(), meant, "{said}"),
+            }
+        }
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn it_knows_its_name_from_other_talk() {
+        let _ = crate::init();
+        let names = super::super::answer::names();
+        let file = std::env::temp_dir().join(format!("comochi-name-{}.wav", std::process::id()));
+        let mut wrong = Vec::new();
+        for (said, meant) in [
+            // As its own voice says it: the o of "mode".
+            ("hey moachi", true),
+            ("hey moachi, can you help me", false),
+            ("hey Maggie", false),
+            ("how much is the milk", false),
+            ("they say much about the movie", false),
+            ("the weather in Paris was lovely yesterday evening", false),
+            ("I made a cup of mocha this morning and it was good", false),
+            ("hey, what are you doing today", false),
+        ] {
+            if record(said, &file).is_err() {
+                eprintln!("skipped: no voice on this computer");
+                return;
+            }
+            let from = From::File(file.clone());
+            let stop = AtomicBool::new(false);
+            match called(&from, &names, Duration::from_secs(5), &stop) {
+                Err(e) if e.contains("not installed") => return,
+                heard if heard.as_ref().ok() != Some(&meant) => wrong.push((said, heard)),
+                _ => {}
+            }
+        }
+        let _ = std::fs::remove_file(file);
+        // With more said after it in one breath, either is fine.
+        wrong.retain(|(said, _)| !said.contains("can you"));
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

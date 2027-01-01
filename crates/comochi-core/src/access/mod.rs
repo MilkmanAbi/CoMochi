@@ -6,9 +6,11 @@
 //! which note stands for which control, what is said. The Windows backend
 //! listens, reads, plays and presses.
 
+pub mod alerts;
 pub mod colour;
 pub mod hear;
 pub mod keys;
+pub mod needs;
 pub mod point;
 pub mod sound;
 pub mod words;
@@ -52,10 +54,14 @@ pub enum Command {
     Repeat,
     Slower,
     Faster,
+    Changed,
+    Resume,
+    Captions,
+    Alerts,
 }
 
 /// (command, usual key, what it does, as the help says it)
-pub const COMMANDS: [(Command, char, &str); 27] = [
+pub const COMMANDS: [(Command, char, &str); 31] = [
     (Command::Help, '?', "hear these keys"),
     (
         Command::Where,
@@ -107,6 +113,26 @@ pub const COMMANDS: [(Command, char, &str); 27] = [
     (Command::Repeat, 'v', "say that again"),
     (Command::Slower, ',', "slower voice"),
     (Command::Faster, '.', "faster voice"),
+    (
+        Command::Changed,
+        'u',
+        "what changed: what was just done, and how to undo it",
+    ),
+    (
+        Command::Resume,
+        'y',
+        "where was I: what you were doing before a break",
+    ),
+    (
+        Command::Captions,
+        'j',
+        "open Windows Live Captions, for any sound on the PC",
+    ),
+    (
+        Command::Alerts,
+        'z',
+        "show a card when a program asks for you, on or off",
+    ),
 ];
 
 impl Command {
@@ -140,8 +166,14 @@ pub enum Assistant {
     None,
     /// Claude Code, with the person's own account.
     Claude,
+    /// OpenAI's Codex, with the person's own account.
+    Codex,
     /// A model on this PC.
     Local,
+    /// A service with a key. Which one is in `ai.json`.
+    Online,
+    /// Any program that reads a question and writes an answer, in `ai.json` too.
+    Other,
 }
 
 /// What turns speech into writing.
@@ -162,6 +194,7 @@ pub enum Part {
     Keys,
     Focus,
     Colours,
+    Alerts,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -193,6 +226,10 @@ pub struct Settings {
     pub voice: String,
     pub dictation: Dictation,
     pub assistant: Assistant,
+    /// Show a card when another program flashes for attention.
+    pub alerts: bool,
+    /// How often an unanswered card is brought up again, in seconds.
+    pub alert_every_s: u32,
 }
 
 impl Default for Settings {
@@ -218,6 +255,8 @@ impl Default for Settings {
             voice: String::new(),
             dictation: Dictation::default(),
             assistant: Assistant::default(),
+            alerts: false,
+            alert_every_s: 60,
         }
     }
 }
@@ -237,6 +276,7 @@ impl Settings {
         read.scan_ms = read.scan_ms.clamp(300, 10_000);
         read.strength = read.strength.clamp(10, 100);
         read.speed = read.speed.clamp(-10, 10);
+        read.alert_every_s = read.alert_every_s.clamp(15, 600);
         Ok(read)
     }
 
@@ -267,6 +307,7 @@ impl Settings {
                     || self.strength != before.strength
                     || changed(|s| s.deep_blacks)
             }
+            Part::Alerts => changed(|s| s.alerts),
         }
     }
 
@@ -372,9 +413,13 @@ mod tests {
         s.save(&file).unwrap();
         assert_eq!(Settings::load(&file), Ok(s));
         // A newer version's setting is no reason to lose the rest.
-        std::fs::write(&file, r#"{"on": true, "dwell_ms": 1, "from_later": 3}"#).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"on": true, "dwell_ms": 1, "alert_every_s": 1, "from_later": 3}"#,
+        )
+        .unwrap();
         let s = Settings::load(&file).unwrap();
-        assert!(s.on && s.dwell_ms == 300);
+        assert!(s.on && s.dwell_ms == 300 && s.alert_every_s == 15 && !s.alerts);
         std::fs::write(&file, "{").unwrap();
         assert!(Settings::load(&file).is_err());
         let _ = std::fs::remove_dir_all(dir);

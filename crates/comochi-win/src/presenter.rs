@@ -26,7 +26,10 @@ impl WindowsPresenter {
     /// shortcut works from then on.
     pub fn new(home: &Path) -> Self {
         toast::start(home);
-        WindowsPresenter::default()
+        WindowsPresenter {
+            voice: Voice::new(home.join(comochi_core::access::FILE)),
+            ..WindowsPresenter::default()
+        }
     }
 }
 
@@ -43,6 +46,10 @@ impl Presenter for WindowsPresenter {
         self.magnifier.colours(colours)
     }
     fn speak(&mut self, text: &str) -> Result<(), String> {
+        // The guide panel has already given these words to the screen reader.
+        if crate::speech::screen_reader() && crate::panel::just_said(text) {
+            return Ok(());
+        }
         self.voice.say(text)
     }
     fn chime(&mut self, chime: Chime) {

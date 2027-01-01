@@ -32,6 +32,12 @@ pub enum Choice {
     /// Shows or hides the mochi on the desktop.
     Buddy(bool),
     BuddyOnTop(bool),
+    /// Whether it helps from its corner.
+    BuddyStay(bool),
+    /// Asks again what would help.
+    BuddySetup,
+    /// Walks the person through the page they are on.
+    Here,
     BuddySize(u32),
     Assistant(Assistant),
     OpenFolder,
@@ -71,6 +77,9 @@ impl Choice {
             Choice::App(_)
             | Choice::Buddy(_)
             | Choice::BuddyOnTop(_)
+            | Choice::BuddyStay(_)
+            | Choice::BuddySetup
+            | Choice::Here
             | Choice::BuddySize(_)
             | Choice::OpenFolder
             | Choice::Update
@@ -147,6 +156,7 @@ fn tools(b: &mut Builder, menu: HMENU, s: &Settings) {
         );
     };
     entry(Command::Help, false);
+    entry(Command::Captions, false);
     for (command, on) in [
         (Command::SpeakFocus, s.speak_focus),
         (Command::SoundFocus, s.sound_focus),
@@ -155,6 +165,7 @@ fn tools(b: &mut Builder, menu: HMENU, s: &Settings) {
         (Command::Dwell, s.dwell),
         (Command::DeepBlacks, s.deep_blacks),
         (Command::Filter, s.filter != Filter::None),
+        (Command::Alerts, s.alerts),
     ] {
         entry(command, on);
     }
@@ -168,6 +179,8 @@ fn tools(b: &mut Builder, menu: HMENU, s: &Settings) {
                 true,
             );
         }
+        let another = matches!(s.assistant, Assistant::Online | Assistant::Other);
+        b.item(menu, "Another AI...", Choice::App(Tab::Who), another, true);
     });
 }
 
@@ -178,13 +191,7 @@ fn fill(
     newer: Option<&str>,
     settings: &Settings,
 ) {
-    builder.item(
-        menu,
-        "Open CoMochi",
-        Choice::App(Tab::Controls),
-        false,
-        true,
-    );
+    builder.item(menu, "Open CoMochi", Choice::App(Tab::Start), false, true);
     match status {
         None => heading(menu, "CoMochi is not running"),
         Some(status) => {
@@ -292,7 +299,7 @@ pub fn show(
 
 /// What the mochi on the desktop offers: as little as possible, for people who
 /// find long menus hard. The rest is in the app and the tray icon's menu.
-fn fill_buddy(b: &mut Builder, menu: HMENU, stopped: bool, on_top: bool) {
+fn fill_buddy(b: &mut Builder, menu: HMENU, stopped: bool, on_top: bool, stay: bool) {
     if stopped {
         b.item(
             menu,
@@ -303,16 +310,25 @@ fn fill_buddy(b: &mut Builder, menu: HMENU, stopped: bool, on_top: bool) {
         );
         separator(menu);
     }
+    b.item(menu, "Help me with this page", Choice::Here, false, true);
     b.item(menu, "Chat", Choice::App(Tab::Chat), false, true);
     // Pinned: it stays above other windows.
     let pin = if on_top { "Unpin" } else { "Pin" };
     b.item(menu, pin, Choice::BuddyOnTop(!on_top), false, true);
+    b.item(
+        menu,
+        "Stay in the corner",
+        Choice::BuddyStay(!stay),
+        stay,
+        true,
+    );
+    b.item(menu, "Settings for Mochi", Choice::BuddySetup, false, true);
     b.item(menu, "Close", Choice::Buddy(false), false, true);
 }
 
-pub fn show_buddy(owner: HWND, stopped: bool, on_top: bool) -> Option<Choice> {
+pub fn show_buddy(owner: HWND, stopped: bool, on_top: bool, stay: bool) -> Option<Choice> {
     pop_up(owner, |builder, menu| {
-        fill_buddy(builder, menu, stopped, on_top)
+        fill_buddy(builder, menu, stopped, on_top, stay)
     })
 }
 
@@ -361,13 +377,13 @@ mod tests {
     }
 
     #[test]
-    fn the_mochi_offers_three_things_and_continue_after_a_stop() {
+    fn the_mochi_offers_six_things_and_continue_after_a_stop() {
         let offered = |stopped, on_top| {
             let menu = unsafe { CreatePopupMenu() }.expect("a menu");
             let mut builder = Builder {
                 choices: Vec::new(),
             };
-            fill_buddy(&mut builder, menu, stopped, on_top);
+            fill_buddy(&mut builder, menu, stopped, on_top, false);
             unsafe {
                 let _ = DestroyMenu(menu);
             }
@@ -377,15 +393,18 @@ mod tests {
         assert_eq!(
             calm,
             [
+                Choice::Here,
                 Choice::App(Tab::Chat),
                 Choice::BuddyOnTop(false),
+                Choice::BuddyStay(true),
+                Choice::BuddySetup,
                 Choice::Buddy(false)
             ]
         );
         assert!(offered(false, false).contains(&Choice::BuddyOnTop(true)));
         let stopped = offered(true, true);
         assert_eq!(stopped.first(), Some(&Choice::Continue));
-        assert_eq!(stopped.len(), 4);
+        assert_eq!(stopped.len(), 7);
     }
 
     #[test]

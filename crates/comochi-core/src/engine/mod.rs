@@ -19,6 +19,7 @@ mod control;
 mod guide;
 mod notify;
 mod observe;
+mod page;
 mod plain;
 mod waiting;
 
@@ -42,8 +43,6 @@ pub use waiting::Waiting;
 
 /// Old sessions are dropped beyond this many.
 const MAX_SESSIONS: usize = 64;
-/// How long what a departed session drew stays, when it asked to keep it.
-const KEPT_FOR: Duration = Duration::from_secs(90);
 
 pub struct Backends {
     pub platform: Box<dyn Platform>,
@@ -165,6 +164,10 @@ pub struct Engine {
     stopped: bool,
     /// Carrying out the person's own wish, not an agent's call.
     person: bool,
+    /// The person has just agreed to the press being carried out.
+    vouched: Option<String>,
+    /// What was done lately, for the person to look back on.
+    ledger: crate::ledger::Shared,
     sessions: HashMap<String, Session>,
     windows: WindowIds,
     /// Makes version ids differ from those of an earlier run.
@@ -207,6 +210,8 @@ impl Engine {
             chosen: config.ok().map(|c| c.mode),
             stopped: false,
             person: false,
+            vouched: None,
+            ledger: Default::default(),
             sessions: HashMap::new(),
             windows: WindowIds::default(),
             seed,
@@ -216,6 +221,11 @@ impl Engine {
     /// Whether the person stopped the agents and has not let them go on.
     pub fn is_stopped(&self) -> bool {
         self.stopped
+    }
+
+    /// What was done lately. For the person's own tools: no call reads it.
+    pub fn ledger(&self) -> crate::ledger::Shared {
+        std::sync::Arc::clone(&self.ledger)
     }
 
     pub fn mode(&self) -> Mode {
@@ -321,23 +331,42 @@ impl Engine {
     /// `tick`, as at a given time.
     pub fn tick_at(&mut self, now: Instant) {
         self.keeper.tick(now);
-        let faded: Vec<String> = self
-            .sessions
-            .iter_mut()
-            .filter(|(_, s)| s.departed.is_some_and(|t| now >= t + KEPT_FOR))
-            .map(|(name, s)| {
-                s.departed = None;
-                name.clone()
-            })
-            .collect();
-        for name in faded {
-            self.clear_overlays_of(&name);
-        }
+        self.fade_marks(now);
         self.collect_replies();
         self.drive_guide();
         self.watch_prompts();
         if let Some(separate) = &mut self.separate {
             separate.tick();
+        }
+    }
+
+    /// Takes down what departed sessions drew, once it has had its time.
+    fn fade_marks(&mut self, now: Instant) {
+        if self.sessions.values().all(|s| s.departed.is_none()) {
+            return;
+        }
+        // An unreadable file must not leave marks up for ever.
+        let seconds = Config::load(&self.home.join(paths::CONFIG_FILE))
+            .unwrap_or_default()
+            .marks_seconds;
+        if seconds > 0 {
+            let kept = Duration::from_secs(seconds.into());
+            self.clear_departed(|went| now >= went + kept);
+        }
+    }
+
+    fn clear_departed(&mut self, due: impl Fn(Instant) -> bool) {
+        let gone: Vec<String> = self
+            .sessions
+            .iter_mut()
+            .filter(|(_, s)| s.departed.is_some_and(&due))
+            .map(|(name, s)| {
+                s.departed = None;
+                name.clone()
+            })
+            .collect();
+        for name in gone {
+            self.clear_overlays_of(&name);
         }
     }
 
@@ -362,6 +391,8 @@ impl Engine {
     }
 
     fn dispatch(&mut self, request: &Request) -> Result<Dispatched, String> {
+        // One yes is for one press, whatever became of it.
+        self.vouched = None;
         let method = request.method.as_str();
         if method == method::PING {
             return Ok(Dispatched::Local(Reply::text("pong")));
@@ -403,6 +434,7 @@ impl Engine {
             method::ASSIST,
             method::DO,
             method::SCREEN,
+            method::PAGE,
         ];
         if forwarded.contains(&method) || [method::NOTIFY, method::GUIDE].contains(&method) {
             self.off(&call.config)?;
@@ -429,6 +461,7 @@ impl Engine {
             method::ASSIST => self.assist(&call, params),
             method::DO => self.plain(&call, params),
             method::SCREEN => self.screen(&call, params),
+            method::PAGE => self.page(&call, params),
             method::NOTIFY => self.notify(&call, params),
             method::GUIDE => self.guide(&call, params),
             method::MODE => self.mode_call(&call, params),
@@ -457,6 +490,8 @@ impl Engine {
                 .min_by_key(|(_, s)| s.last_used)
                 .map(|(name, _)| name.clone());
             if let Some(oldest) = oldest {
+                // Nothing could take its marks down once it is forgotten.
+                self.clear_overlays_of(&oldest);
                 self.sessions.remove(&oldest);
                 self.policy.forget_session(&oldest);
             }

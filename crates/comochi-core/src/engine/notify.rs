@@ -40,6 +40,8 @@ impl Engine {
         for (id, reply) in self.presenter.replies() {
             if reply == Answer::Stop {
                 self.stopped = true;
+                // Stop also dismisses what a departed agent left on screen.
+                self.clear_departed(|_| true);
             }
             self.notices.answer(id, reply);
         }

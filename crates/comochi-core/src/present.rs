@@ -159,6 +159,17 @@ pub struct Panel {
     pub near: Option<Rect>,
 }
 
+impl Panel {
+    /// Whether a screen reader should be told, given the panel showing now.
+    /// Following a control that moved is not news; showing the same words
+    /// again in the same place is the person asking to hear them.
+    pub fn is_news(&self, showing: Option<&Panel>) -> bool {
+        showing.is_none_or(|old| {
+            old.heading != self.heading || old.text != self.text || old.near == self.near
+        })
+    }
+}
+
 /// For engines with nothing to show on, such as tests that do not care.
 #[derive(Default)]
 pub struct Silent;
@@ -187,5 +198,30 @@ impl Presenter for Silent {
     fn dismiss(&mut self, _: u64) {}
     fn replies(&mut self) -> Vec<(u64, Reply)> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_that_only_moved_is_not_said_again() {
+        let panel = |text: &str, x| Panel {
+            heading: "Step 1 of 2".into(),
+            text: text.into(),
+            buttons: Vec::new(),
+            near: Some(Rect {
+                x,
+                y: 0,
+                w: 10,
+                h: 10,
+            }),
+        };
+        let shown = panel("Press Save", 0);
+        assert!(shown.is_news(None), "the first time");
+        assert!(panel("Not that one.", 0).is_news(Some(&shown)), "a note");
+        assert!(panel("Press Save", 0).is_news(Some(&shown)), "asked again");
+        assert!(!panel("Press Save", 50).is_news(Some(&shown)), "it moved");
     }
 }

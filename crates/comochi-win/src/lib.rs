@@ -29,6 +29,8 @@
 
 pub mod access;
 pub mod act;
+pub mod ai;
+pub mod ask;
 pub mod banner;
 pub mod buddy;
 pub mod capture;

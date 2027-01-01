@@ -19,7 +19,8 @@ Optional. All keys are optional.
   "power_settings": "ask",
   "audit": true,
   "separate": { "approval": "allow", "launchers": true },
-  "updates": true
+  "updates": true,
+  "marks_seconds": 90
 }
 ```
 
@@ -27,6 +28,7 @@ Optional. All keys are optional.
 |---|---|---|
 | `agents` | `true` (default), `false` | The main switch. Off refuses every agent call except status, keep-awake and changing the mode (but not to the separate desktop), and ends one under way after its current step |
 | `approval` | `allow` (default), `ask` | Ask before an agent first uses an app |
+| `confirm` | `ask` (default), `allow` | Ask before an agent presses something that sends, deletes, pays or cannot be taken back, whichever tool it uses |
 | `shells` | `true` (default), `false` | Terminals, shells and script hosts (cmd, PowerShell, Windows Terminal, WSL, regedit and the like) may be used |
 | `launchers` | `true` (default), `false` | File Explorer, Start, search and Task Manager may be driven; otherwise view only |
 | `only` | list of programs | Nothing else is visible or reachable |
@@ -37,6 +39,7 @@ Optional. All keys are optional.
 | `notify` | `{"sound": true, "speak": false}` | Notification sound; also read each aloud |
 | `separate` | `{"approval": "allow", "launchers": true}` (defaults) | On the separate desktop: `approval` replaces the one above there; `launchers` lets agents drive File Explorer, Start, search and Task Manager there |
 | `updates` | `true` (default), `false` | The tray asks GitHub once a day whether a newer CoMochi is out. Nothing is downloaded until you choose to update (`mochictl update`) |
+| `marks_seconds` | seconds, default `90` | How long marks stay after the agent that drew them has gone. `0` keeps them until you press Ctrl+Alt+Space or Stop |
 
 CoMochi is open by default: agents use any app without asking, including File
 Explorer and terminals. A short list stays off limits whatever is set here:
@@ -53,6 +56,26 @@ Shells follow the top-level setting there too.
 It is read on every call, so a change, such as a new lock, applies at once. A file
 that cannot be understood, including a misspelled key, stops all calls except
 status and releasing keep-awake, rather than silently dropping a restriction.
+
+### What asking first cannot catch
+
+It goes by the names and roles a window reports, so these get through:
+
+- a button shown only as an icon, or named in another language, or with a word
+  not on the list, such as "Renew" or "Book";
+- the "OK" or "Yes" of a confirmation box that was already open;
+- keys a program gives its own meaning, such as Ctrl+D or `#` to delete,
+  Alt and a letter for a button, or Delete while a whole page has the focus;
+- Enter in a chat box that shows no Send button, swipe-to-delete on a row, and
+  text with new lines that is pasted rather than typed;
+- an agent that can run commands or edit files can change `config.json` itself.
+  Use `"shells": false` if that matters.
+
+The question also does not say which of two controls with the same name is
+meant.
+
+**Not tried yet:** the gesture, key and changed-screen checks on real windows.
+They are tested only on a pretend computer.
 
 ## policy.json
 

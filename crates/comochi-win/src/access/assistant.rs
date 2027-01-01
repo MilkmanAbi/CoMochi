@@ -2,7 +2,9 @@
 //! The program gets CoMochi's tools and nothing else: no shell and no files.
 //! Which one, if any, is the person's choice in `access.json`.
 
+use crate::ai;
 use comochi_core::access::Assistant;
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
@@ -24,6 +26,8 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 const PATIENCE: Duration = Duration::from_secs(300);
 /// A question this long after the last one starts a new conversation.
 const REMEMBERS: Duration = Duration::from_secs(15 * 60);
+/// How many questions back are told again to those that forget.
+const RETOLD: usize = 3;
 
 /// How the assistant behaves, typed or spoken.
 const MANNER: &str =
@@ -55,12 +59,16 @@ pub struct Job {
     pub arguments: Vec<String>,
     pub input: String,
     pub folder: PathBuf,
+    /// Only for this program: where to look, and a key.
+    pub env: Vec<(&'static str, OsString)>,
 }
 
 /// The conversation so far, by its id.
 pub struct Talk {
     id: String,
     last: Option<Instant>,
+    /// For those that do not remember by themselves: what was asked and said.
+    before: Vec<(String, String)>,
 }
 
 impl Default for Talk {
@@ -68,6 +76,7 @@ impl Default for Talk {
         Talk {
             id: new_id(),
             last: None,
+            before: Vec::new(),
         }
     }
 }
@@ -91,6 +100,14 @@ pub fn on_path(names: &[&str]) -> Option<PathBuf> {
         .find_map(|name| folders.iter().map(|f| f.join(name)).find(|p| p.is_file()))
 }
 
+fn manners(written: bool) -> String {
+    format!("{MANNER} {}", if written { WRITTEN } else { SPOKEN })
+}
+
+fn asked(question: &str, window: &str) -> String {
+    format!("{question}\n\n(The window they were in: \"{window}\")")
+}
+
 impl Talk {
     /// Prepares a question for the chosen assistant.
     pub fn job(
@@ -106,14 +123,113 @@ impl Talk {
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         match assistant {
             Assistant::None => Err("No assistant is chosen. Set one with: mochictl access set \
-                assistant claude, or local for a model on this PC."
+                assistant claude (or codex, local). For any other, open the CoMochi app \
+                and choose Chat."
                 .into()),
             Assistant::Local => Ok(Job {
                 program: ctl.to_path_buf(),
                 arguments: vec!["run".into(), "--".into(), question.into()],
                 input: String::new(),
                 folder,
+                env: Vec::new(),
             }),
+            Assistant::Online => {
+                let chosen = ai::Chosen::load(home);
+                if chosen.url.is_empty() || chosen.model.is_empty() {
+                    return Err(
+                        "The online AI is not set up yet. Choose it in the CoMochi app, \
+                        under Chat."
+                            .into(),
+                    );
+                }
+                let key = ai::key(&crate::http::Address::parse(&chosen.url)?);
+                let whole = format!(
+                    "{}{question}\n(The window they were in: \"{window}\")",
+                    self.earlier()
+                );
+                let arguments = [
+                    "run",
+                    "--url",
+                    &chosen.url,
+                    "--model",
+                    &chosen.model,
+                    "--remote",
+                    "--",
+                    &whole,
+                ];
+                Ok(Job {
+                    program: ctl.to_path_buf(),
+                    arguments: arguments.map(String::from).to_vec(),
+                    input: String::new(),
+                    folder,
+                    env: key
+                        .map(|k| ("COMOCHI_MODEL_KEY", k.into()))
+                        .into_iter()
+                        .collect(),
+                })
+            }
+            Assistant::Codex => {
+                let program = ai::program(assistant).ok_or("Codex is not installed on this PC.")?;
+                // None of the person's own set-up, no commands and no files.
+                // Quoted as TOML, in a way that also gets through a .cmd file.
+                let mut arguments: Vec<String> = [
+                    "exec",
+                    "--ephemeral",
+                    "--skip-git-repo-check",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                    "--sandbox",
+                    "read-only",
+                ]
+                .map(String::from)
+                .to_vec();
+                for setting in [
+                    "features.shell_tool=false".to_string(),
+                    "features.apps=false".into(),
+                    "web_search='disabled'".into(),
+                    format!("mcp_servers.comochi.command='''{}'''", ctl.display()),
+                    "mcp_servers.comochi.args=['--session','assistant','mcp','--keep']".into(),
+                    format!(
+                        "mcp_servers.comochi.env.COMOCHI_HOME='''{}'''",
+                        home.display()
+                    ),
+                    "mcp_servers.comochi.default_tools_approval_mode='approve'".into(),
+                ] {
+                    arguments.extend(["-c".into(), setting]);
+                }
+                arguments.push("-".into());
+                Ok(Job {
+                    program,
+                    arguments,
+                    input: self.whole(question, window, written),
+                    folder,
+                    env: Vec::new(),
+                })
+            }
+            Assistant::Other => {
+                let command = ai::Chosen::load(home).command;
+                if command.trim().is_empty() {
+                    return Err(
+                        "Your own AI program is not set up yet. Choose it in the CoMochi \
+                        app, under Chat."
+                            .into(),
+                    );
+                }
+                // As it would be typed, whatever kind of program it is.
+                let file = folder.join("other.cmd");
+                std::fs::write(
+                    &file,
+                    format!("@chcp 65001 >nul\r\n@{}\r\n", command.trim()),
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(Job {
+                    program: file,
+                    arguments: Vec::new(),
+                    input: self.whole(question, window, written),
+                    folder,
+                    env: vec![("COMOCHI_HOME", home.into())],
+                })
+            }
             Assistant::Claude => {
                 let program = on_path(&["claude.exe", "claude.cmd"])
                     .ok_or("Claude Code is not installed on this PC.")?;
@@ -125,7 +241,7 @@ impl Talk {
                     "args": ["--session", "assistant", "mcp", "--keep"],
                     "env": {"COMOCHI_HOME": home}
                 }}});
-                let manner = format!("{MANNER} {}", if written { WRITTEN } else { SPOKEN });
+                let manner = manners(written);
                 std::fs::write(folder.join("tools.json"), tools.to_string())
                     .map_err(|e| e.to_string())?;
                 let fresh = self.last.is_none_or(|t| t.elapsed() > REMEMBERS);
@@ -159,20 +275,48 @@ impl Talk {
                 Ok(Job {
                     program,
                     arguments,
-                    input: format!("{question}\n\n(The window they were in: \"{window}\")"),
+                    input: asked(question, window),
                     folder,
+                    env: Vec::new(),
                 })
             }
         }
     }
 
     /// The question was answered, so the next may refer to it.
-    pub fn answered(&mut self) {
+    pub fn answered(&mut self, question: &str, answer: &str) {
+        if self.last.is_none_or(|t| t.elapsed() > REMEMBERS) {
+            self.before.clear();
+        }
         self.last = Some(Instant::now());
+        let short = |t: &str| t.chars().take(600).collect::<String>();
+        self.before.push((short(question), short(answer)));
+        if self.before.len() > RETOLD {
+            self.before.remove(0);
+        }
+    }
+
+    /// What was said before, unless it was long ago.
+    fn earlier(&self) -> String {
+        if self.before.is_empty() || self.last.is_none_or(|t| t.elapsed() > REMEMBERS) {
+            return String::new();
+        }
+        let mut all = String::from("Earlier in this conversation:\n");
+        for (question, answer) in &self.before {
+            all.push_str(&format!("They asked: {question}\nYou answered: {answer}\n"));
+        }
+        all + "\nNow they ask: "
+    }
+
+    /// Everything in one, for a program with no place for instructions.
+    fn whole(&self, question: &str, window: &str, written: bool) -> String {
+        let (earlier, asked) = (self.earlier(), asked(question, window));
+        format!("{}\n\n{earlier}{asked}", manners(written))
     }
 
     pub fn forget(&mut self) {
         self.last = None;
+        self.before.clear();
     }
 }
 
@@ -217,6 +361,7 @@ pub fn run(job: &Job, stop: &Arc<AtomicBool>) -> Result<Option<String>, String> 
         .env_remove("CLAUDECODE")
         .env_remove("CLAUDE_CODE_ENTRYPOINT")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .envs(job.env.iter().map(|(name, value)| (name, value)))
         .creation_flags(CREATE_NO_WINDOW.0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -271,7 +416,13 @@ pub fn run(job: &Job, stop: &Arc<AtomicBool>) -> Result<Option<String>, String> 
     let problem = problem.join().unwrap_or_default();
     let why = [problem.as_str(), out.as_str()]
         .iter()
-        .find_map(|t| t.lines().rev().find(|l| !l.trim().is_empty()))
+        .find_map(|t| {
+            // Where in its own code it went wrong helps nobody.
+            let told = |l: &&str| !l.trim().is_empty() && !l.trim_start().starts_with("at ");
+            t.lines()
+                .find(|l| l.contains("Error: "))
+                .or_else(|| t.lines().rev().find(told))
+        })
         .unwrap_or("it gave no answer")
         .to_string();
     Err(format!("The assistant could not answer: {why}"))
@@ -288,6 +439,7 @@ mod tests {
             arguments: arguments.iter().map(|a| a.to_string()).collect(),
             input: input.into(),
             folder: std::env::temp_dir(),
+            env: Vec::new(),
         }
     }
 
@@ -365,7 +517,7 @@ mod tests {
             assert!(has(&first, "--session-id") && has(&first, "--strict-mcp-config"));
             assert!(!first.arguments.iter().any(|a| a.contains("what is this")));
             assert!(first.input.contains("what is this") && first.input.contains("Paint"));
-            talk.answered();
+            talk.answered("before", "yes");
             let second = talk
                 .job(
                     Assistant::Claude,
@@ -395,13 +547,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
-    /// Asks the real one, about the test app only:
+    #[test]
+    fn any_other_program_gets_the_question_and_what_was_said_before() {
+        let home = std::env::temp_dir().join(format!("comochi-other-{}", std::process::id()));
+        let ctl = Path::new("mochictl.exe");
+        let mut talk = Talk::default();
+        let ask = |talk: &mut Talk, which, question: &str| {
+            talk.job(which, question, "Paint", &home, ctl, true)
+        };
+        assert!(ask(&mut talk, Assistant::Other, "hi").is_err());
+        assert!(ask(&mut talk, Assistant::Online, "hi").is_err());
+        ai::Chosen {
+            command: "findstr asked".into(),
+            url: "https://comochi-none.invalid/v1".into(),
+            model: "m".into(),
+        }
+        .save(&home)
+        .unwrap();
+        talk.answered("is it red", "no, blue");
+        let job = ask(&mut talk, Assistant::Other, "why & how").unwrap();
+        assert!(job.input.contains("why & how") && job.input.contains("Paint"));
+        let answer = run(&job, &Arc::new(AtomicBool::new(false)));
+        assert_eq!(answer, Ok(Some("They asked: is it red".into())));
+        let online = ask(&mut talk, Assistant::Online, "--remote").unwrap();
+        let end = &online.arguments[online.arguments.len() - 2..];
+        assert!(end[0] == "--" && end[1].contains("--remote") && end[1].contains("no, blue"));
+        assert!(online.env.is_empty(), "there is no key for that address");
+        talk.forget();
+        let job = ask(&mut talk, Assistant::Other, "new").unwrap();
+        assert!(!job.input.contains("is it red"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// Asks the real one, about the test app only. `COMOCHI_ASK_WHO`: another than
+    /// Claude.
     /// `COMOCHI_ASK_HOME=<data folder> COMOCHI_ASK="question|next question"`.
     #[test]
     #[ignore = "uses the person's own account"]
     fn the_real_assistant() {
         let home = PathBuf::from(std::env::var_os("COMOCHI_ASK_HOME").unwrap());
         let question = std::env::var("COMOCHI_ASK").unwrap();
+        let who = std::env::var("COMOCHI_ASK_WHO").unwrap_or("claude".into());
+        let who: Assistant = serde_json::from_value(serde_json::json!(who)).unwrap();
         let mut talk = Talk::default();
         // Somewhere above this test, in the build folder.
         let here = std::env::current_exe().unwrap();
@@ -412,20 +599,13 @@ mod tests {
             .expect("build mochictl first");
         for question in question.split('|') {
             let job = talk
-                .job(
-                    Assistant::Claude,
-                    question,
-                    "Voice test form",
-                    &home,
-                    &ctl,
-                    false,
-                )
+                .job(who, question, "Voice test form", &home, &ctl, false)
                 .unwrap();
             let started = Instant::now();
             let answer = run(&job, &Arc::default());
             eprintln!("{answer:?} after {:?}", started.elapsed());
             assert!(answer.unwrap().is_some());
-            talk.answered();
+            talk.answered("before", "yes");
         }
     }
 }

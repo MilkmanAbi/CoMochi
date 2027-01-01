@@ -35,6 +35,8 @@ const CLASS: PCWSTR = w!("CoMochiApp");
 const NEWS: u32 = WM_APP + 1;
 /// An answer came: back above the windows the assistant worked in.
 const RAISE: u32 = WM_APP + 2;
+/// The mochi's task has ended: to the front, with the keyboard.
+const FRONT: u32 = WM_APP + 3;
 /// Take the picture (picture mode).
 const SHOOT: usize = 1;
 const SIZE: (i32, i32) = (460, 720);
@@ -237,6 +239,14 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
             let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
             let _ = SetWindowPos(window, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        },
+        FRONT => unsafe {
+            if IsIconic(window).as_bool() {
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+            if !SetForegroundWindow(window).as_bool() {
+                SendMessageW(window, RAISE, None, None);
+            }
         },
         WM_TIMER if w.0 == SHOOT => unsafe {
             let _ = KillTimer(Some(window), SHOOT);
@@ -463,6 +473,12 @@ fn answer(home: PathBuf, request: Value) {
         news(json!({"answer": request["id"], "ok": ok, "text": text}));
         // What it did may have brought another window over the chat.
         let window = WINDOW.load(SeqCst);
+        if request["do"] == "front" && window > 0 {
+            // SAFETY: as below.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(window as _)), FRONT, WPARAM(0), LPARAM(0));
+            }
+        }
         if request["do"] == "chat" && window > 0 {
             // SAFETY: a message to a window that has gone is only refused.
             unsafe {

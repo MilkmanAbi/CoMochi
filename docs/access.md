@@ -31,6 +31,10 @@ these keys. Wait a moment and the list comes up on screen; press `?` to hear it.
 | `C` `D` | Crosshair through the pointer; click by holding still |
 | `T` `-` `=` `B` | Next colour filter, weaker, stronger; deeper blacks |
 | `Q` `V` `,` `.` | Be quiet; say that again; slower; faster |
+| `U` | What changed: what was just done, and how to put it back |
+| `Y` | Where was I: what you were doing before a break |
+| `J` | [Live Captions](#if-you-cannot-hear-the-pc): captions for any sound |
+| `Z` | [Attention cards](#if-you-cannot-hear-the-pc) for programs that flash, on or off |
 
 Esc leaves at any time, and any key stops the voice. The keyboard goes back to
 the app by itself after 12 seconds, or 90 in the grid or letters.
@@ -47,6 +51,35 @@ Every control becomes a short note:
 
 A whole window takes about two seconds. `mochictl access save out.wav "Settings"`
 keeps it as a file.
+
+## If you cannot hear the PC
+
+**Captions.** `J` opens Live Captions, which captions any sound the PC plays. It
+is Windows 11's own feature (version 22H2 or newer), one key away, not
+CoMochi's: the recognising is done by Windows, on the PC. The first time,
+Windows asks to set it up and may download language files; that is your choice to
+make. If it is open already, it is left open. Windows' own shortcut for it,
+Win+Ctrl+L, also closes it. If the PC does not have it, a notice says so.
+
+**Attention cards.** `Z` turns these on or off; they are off until you do, and
+need the access tools on. When another program flashes on the taskbar, a card in
+the top right corner says "Teams wants your attention", with that window's title.
+It stays until you go to that window or dismiss it, never takes the keyboard from
+what you are doing, and does not flash.
+
+- To answer, go to the window, for instance with Alt+Tab.
+- To dismiss, press its **Dismiss** button, or the leader and then `Q`, which
+  dismisses every card.
+- There is one card for each program, and at most three; the card says if more
+  are waiting, and how often a program has asked.
+- While unanswered, a card is brought back above other windows, and told to your
+  screen reader again, every 60 seconds:
+  `mochictl access set alert_every_s 120` changes that (15 to 600).
+
+A program that only plays a sound, or shows a Windows notification without
+flashing, gets no card. No message is read or kept: only which program asked and
+its window's title, which some programs fill with a name or the subject. The
+title is kept in memory only, and can be seen by anyone who can see your screen.
 
 ## Without a mouse
 
@@ -117,6 +150,7 @@ None is used until you choose one:
 
 ```
 mochictl access set assistant claude    # Claude Code, with your own account
+mochictl access set assistant codex     # Codex, with your own ChatGPT account
 mochictl access set assistant local     # a model server on this PC
 mochictl access set assistant none
 ```
@@ -126,13 +160,37 @@ mochictl access set assistant none
   to Anthropic. It gets CoMochi's tools only: no files, no command line, and none
   of your own Claude Code settings. Claude Code keeps a record of the conversation
   on this PC, as it does of any other, in `.claude\projects` in your user folder.
+- **`codex`** needs Codex installed and signed in. The same goes to OpenAI. It is
+  started without your own Codex settings, commands or a writable disk.
+- **`online`** is any service that answers the way OpenAI's does: OpenAI, Google
+  Gemini, Anthropic, OpenRouter, Mistral, Groq, or another address. Set it up in the
+  app, under *Chat*, with a key from that company, which charges you for what you
+  use. It is tried before it is kept. The address and model are in `ai.json`; the
+  key is not, it is in Windows' Credential Manager, for that address only.
+- **`other`** is any program of yours that reads a question from its input and prints
+  an answer. Set its command in the same place. CoMochi cannot limit what such a
+  program does by itself. To let it use your windows, add CoMochi to it as an MCP
+  server.
 - **`local`** finds Ollama, LM Studio or llama.cpp as `mochictl run` does, and
   nothing leaves the computer. It does not remember the question before.
 
-Either one gets the two plain tools, `screen` and `do`, which ask you before
-pressing anything that sends, deletes or pays. Pressing Enter does not ask. Your
+`claude` and `codex` get all of CoMochi's tools, and `local` and `online` the two plain
+ones, `screen` and `do`. With any of them, CoMochi itself asks you before anything is pressed that sends,
+deletes or pays, and before Enter when it may press such a button. Your
 limits on apps and the agents' mode hold too. The question itself is recognised offline,
 so it may be misheard. It is read back to you as it is sent; `Q` cancels.
+
+## What changed, and where was I?
+
+`U` tells you what was done since your last question: what was pressed or filled
+in, what changed on screen after it, and how to put it back where that is known.
+If nothing was seen to change it says so and asks you to check, rather than
+saying it worked. `Y` is for coming back after a break: what you last asked, the
+last thing done, and whether something was left unfinished. Both are also buttons
+under the chat in [the app](app.md).
+
+They are kept in memory only, are gone when CoMochi stops, and never hold what a
+password field contains. What an agent does on its separate desktop is not in them.
 
 ## Colours
 
@@ -156,7 +214,9 @@ screen, so turn off others, such as Backdrop or Windows' own colour filters.
 | `voice` | Part of a voice's name, such as `susan`, or `default`; a wrong name lists them |
 | `speed` | The voice, -10 to 10 |
 | `dictation` | `windows` or `offline` |
-| `assistant` | `claude`, `local` or `none` |
+| `assistant` | `claude`, `codex`, `local`, `online`, `other` or `none` |
+| `alerts` | Cards for programs that flash, `on` or `off` |
+| `alert_every_s` | Seconds before a card is brought up again, 15 to 600 |
 | `speak_focus`, `sound_focus`, `ring_focus`, `crosshair`, `dwell` | `on` or `off` |
 
 They are in `access.json`, apart from the agents' `config.json`. No MCP tool
@@ -184,9 +244,16 @@ reaches every control, keys are given back, offline recognition of recorded
 sentences spoken by a computer voice, reading and letters on the test app and
 Calculator, every installed voice can be chosen, dictation commands by five
 computer voices (53 of 55 right, and none of 30 ordinary phrases taken for one), a typed two-question conversation
-with Claude about the test app (5 and 7 seconds an answer).
+with Claude about the test app (5 and 7 seconds an answer). The rules for
+attention cards have unit tests, and Live Captions was started and closed on
+one Windows 11 PC by its program.
 
-**Not tried yet**: a person using it with a microphone, headphones, a real
-switch, dictation or a spoken conversation from start to end, the local assistant, Narrator or NVDA; the colour filters and crosshair by eye; and anyone who
+An attention card was shown for a small
+test window that flashed: it appeared, and the focus did not move. NVDA 2026.3
+read out a guide's step and spoken hints on the test window.
+
+**Not tried yet**: attention cards at high contrast or large text, or with real
+programs such as Teams; the `J` key itself; and a person using it with a microphone, headphones, a real
+switch, dictation or a spoken conversation from start to end, the local assistant, Codex, a real online AI, Narrator or NVDA; the colour filters and crosshair by eye; and anyone who
 is blind, has low vision or limited movement. Their opinion matters more than
 any of the above.

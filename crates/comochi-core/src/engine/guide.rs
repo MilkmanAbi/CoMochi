@@ -24,6 +24,13 @@ const FOLLOW: Duration = Duration::from_millis(500);
 const READ: Duration = Duration::from_secs(1);
 /// The step is said again once after this long.
 const REMIND: Duration = Duration::from_secs(30);
+/// A step CoMochi does itself is shown this long first, so it can be followed
+/// and stopped.
+const SHOWS: Duration = Duration::from_millis(2500);
+/// How often a step that is waiting for the person's yes is tried again.
+const RETRY: Duration = Duration::from_secs(1);
+/// A control CoMochi should press but cannot find is left to the person.
+const GIVES_UP: Duration = Duration::from_secs(12);
 /// The "all done" panel stays this long.
 const LINGER: Duration = Duration::from_secs(8);
 /// Longest one `guide` call waits for news.
@@ -45,6 +52,7 @@ enum Button {
     DoIt,
     Lost,
     Next,
+    Stop,
     Close,
 }
 
@@ -55,6 +63,7 @@ impl Button {
             Button::DoIt => "Do it for me",
             Button::Lost => "I'm lost",
             Button::Next => "Done, next",
+            Button::Stop => "Stop",
             Button::Close => "Close",
         }
     }
@@ -69,8 +78,17 @@ pub(super) struct Guide {
     title: Option<String>,
     speak: bool,
     focus: bool,
+    /// CoMochi does this many steps from the start itself; the person does the
+    /// rest.
+    auto: usize,
+    /// No agent is there to be told that the person is lost.
+    alone: bool,
+    /// What to say at the end.
+    end: String,
     index: usize,
     status: Status,
+    /// CoMochi is doing this step, and when it tries next.
+    doing: Option<Instant>,
     /// The person pressed "I'm lost" and the agent has not heard yet.
     lost: bool,
     wrong: u32,
@@ -86,6 +104,8 @@ pub(super) struct Guide {
     handle: Option<u32>,
     rect: Option<Rect>,
     start_value: Option<String>,
+    /// Its states when the step began.
+    start_flags: Option<Flags>,
     password: bool,
     /// A word for the person shown instead of the step for a moment.
     note: Option<String>,
@@ -166,6 +186,7 @@ impl Engine {
                 g.handle = line.node.handle;
                 g.password = line.node.flags.has(Flags::PASSWORD);
                 g.start_value = line.node.value.clone();
+                g.start_flags.get_or_insert(line.node.flags);
                 let fallback = line.node.rect;
                 g.handle
                     .and_then(|h| {
@@ -210,12 +231,22 @@ impl Engine {
         if let Err(e) = self.redraw() {
             eprintln!("comochi: could not draw the guide: {e}");
         }
+        let mine = g.index < g.auto;
         g.buttons = match step.done {
+            _ if mine => vec![],
+            // Typing and the like, when the guide says how.
+            Done::Next if !step.does.is_empty() => {
+                vec![Button::Next, Button::Again, Button::DoIt, Button::Lost]
+            }
+            _ if !step.does.is_empty() => vec![Button::Again, Button::DoIt, Button::Lost],
             Done::Next => vec![Button::Next, Button::Again, Button::Lost],
             Done::Typed if g.password => vec![Button::Next, Button::Again, Button::Lost],
             Done::Typed => vec![Button::Again, Button::Lost],
-            _ => vec![Button::Again, Button::DoIt, Button::Lost],
+            // Next, because not every press made with the keyboard shows.
+            _ => vec![Button::Again, Button::DoIt, Button::Lost, Button::Next],
         };
+        g.buttons.retain(|b| !(g.alone && *b == Button::Lost));
+        g.buttons.push(Button::Stop);
         let heading = match &g.title {
             Some(t) => format!(
                 "CoMochi \u{00B7} {t} \u{00B7} Step {} of {}",
@@ -224,7 +255,13 @@ impl Engine {
             ),
             None => format!("CoMochi \u{00B7} Step {} of {}", g.index + 1, g.steps.len()),
         };
-        let text = g.note.clone().unwrap_or_else(|| step.say.clone());
+        let text = g.note.clone().unwrap_or_else(|| {
+            if mine {
+                format!("I am doing this one: {}", step.say)
+            } else {
+                step.say.clone()
+            }
+        });
         let panel = Panel {
             heading,
             text: text.clone(),
@@ -251,6 +288,8 @@ impl Engine {
         g.reminded = false;
         g.wrong = 0;
         g.note = None;
+        g.start_flags = None;
+        g.doing = (g.index < g.auto).then(|| g.started + SHOWS);
         match self.locate(g) {
             Ok(_) => self.draw_guide(g, true),
             Err(why) => {
@@ -274,14 +313,14 @@ impl Engine {
         if g.status == Status::Done {
             let panel = Panel {
                 heading: "CoMochi".into(),
-                text: "All done. Well done!".into(),
+                text: g.end.clone(),
                 buttons: vec![Button::Close.label().into()],
                 near: None,
             };
             g.buttons = vec![Button::Close];
             let _ = self.presenter.panel(Some(&panel));
             if g.speak {
-                let _ = self.presenter.speak("All done. Well done!");
+                let _ = self.presenter.speak(&g.end);
             }
         } else {
             let _ = self.presenter.panel(None);
@@ -300,41 +339,115 @@ impl Engine {
 
     /// "Do it for me": the step's click, under the same rules as `act`.
     fn do_guide_step(&mut self, g: &mut Guide) {
+        g.doing = None;
+        let does = g.steps[g.index].does.clone();
         match (&g.steps[g.index].done, g.target) {
-            (Done::Next, _) => return self.next_guide_step(g),
-            (Done::Typed, _) => {
+            (Done::Next, _) if does.is_empty() => return self.next_guide_step(g),
+            (Done::Typed, _) if does.is_empty() => {
                 g.note = Some("This step needs you to type, so I can't do it for you.".into());
             }
-            (_, None) => {
+            (_, None) if does.is_empty() => {
                 g.note = Some("I can't press that one for you.".into());
             }
-            (_, Some(r)) => {
+            (_, target) => {
                 // By name when the step has one: acting by name needs no read
                 // by the agent first.
                 let target = match &g.steps[g.index].aim {
                     Aim::Find(f) => f.text.clone(),
-                    _ => r.to_string(),
+                    _ => target.unwrap_or_default().to_string(),
                 };
-                let params =
-                    json!({"w": g.number, "steps": [format!("click {target}")], "obs": "none"});
-                match self.act(&g.call, &params) {
-                    Ok(reply) if reply.ok => return self.next_guide_step(g),
-                    Ok(reply) => {
-                        let why: String = reply
-                            .content
-                            .iter()
-                            .filter_map(|c| match c {
-                                comochi_proto::Content::Text { text } => Some(text.as_str()),
-                                _ => None,
-                            })
-                            .collect();
-                        g.note = Some(format!("I couldn't press it: {}", clean(&why, 80)));
+                let steps = if does.is_empty() {
+                    vec![json!(format!("click {target}"))]
+                } else {
+                    does
+                };
+                let params = json!({"w": g.number, "steps": steps, "obs": "none"});
+                // Stop and the rest go on working while a question is open.
+                self.approvals.brief = true;
+                let done = self.act(&g.call, &params);
+                self.approvals.brief = false;
+                let done = done.and_then(|reply| {
+                    if reply.ok {
+                        return Ok(());
                     }
-                    Err(why) => g.note = Some(format!("I couldn't press it: {}", clean(&why, 80))),
+                    Err(reply
+                        .content
+                        .iter()
+                        .filter_map(|c| match c {
+                            comochi_proto::Content::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect())
+                });
+                match done {
+                    Ok(()) => return self.next_guide_step(g),
+                    // The question is on screen; the press waits for the answer.
+                    Err(why) if why.contains("waiting: ") => {
+                        g.doing = Some(Instant::now() + RETRY);
+                        let note = "Please answer the question on the screen first.";
+                        if g.note.as_deref() == Some(note) {
+                            return;
+                        }
+                        g.note = Some(note.into());
+                    }
+                    Err(why) if why.contains("denied: ") => {
+                        return self.end_guide(g, Status::Stopped("the user said no".into()));
+                    }
+                    Err(why) => {
+                        eprintln!("comochi: guide step {}: {}", g.index + 1, clean(&why, 200));
+                        g.note =
+                            Some("I couldn't do this one. You can do it, or press Stop.".into());
+                    }
                 }
             }
         }
         self.draw_guide(g, true);
+    }
+
+    /// Whether the step's control was pressed some other way than with the
+    /// mouse: with the keyboard, a switch or a screen reader. Those leave no
+    /// click, so this goes by what a press does to the control.
+    fn pressed_without_mouse(&mut self, g: &mut Guide, now: Instant) -> bool {
+        if now.duration_since(g.read) < READ {
+            return false;
+        }
+        g.read = now;
+        let Some(before) = g.start_flags else {
+            return false;
+        };
+        // One who clicks is judged by the click.
+        if self.presenter.last_click(g.started).is_some() {
+            return false;
+        }
+        let session = g.call.session.clone();
+        if self.refresh(&session, g.number, g.window).is_err() {
+            return false;
+        }
+        let memory = &self.session(&session).memory;
+        let find = |aim: &Aim| match aim {
+            Aim::Find(f) => find::resolve(memory.lines(g.number), f, Match::Whole).ok(),
+            Aim::Ref(r) => Some(*r),
+            _ => None,
+        };
+        let line = find(&g.steps[g.index].aim).and_then(|r| memory.line(g.number, r));
+        if let Some(line) = line {
+            let now = line.node.flags;
+            let turned = [
+                Flags::SELECTED,
+                Flags::CHECKED,
+                Flags::UNCHECKED,
+                Flags::EXPANDED,
+                Flags::COLLAPSED,
+            ];
+            return turned.iter().any(|f| now.has(*f) != before.has(*f))
+                || (now.has(Flags::DISABLED) && !before.has(Flags::DISABLED));
+        }
+        // It went: pressed, unless it was only scrolled away. Then the next
+        // step's control would not be there either.
+        g.steps.get(g.index + 1).is_none_or(|next| match &next.aim {
+            aim @ Aim::Find(_) => find(aim).is_some(),
+            _ => true,
+        })
     }
 
     fn advance_guide(&mut self, g: &mut Guide) {
@@ -365,6 +478,10 @@ impl Engine {
                 }
                 Some(Button::DoIt) => return self.do_guide_step(g),
                 Some(Button::Next) => return self.next_guide_step(g),
+                Some(Button::Stop) => {
+                    let _ = self.presenter.speak("");
+                    return self.end_guide(g, Status::Stopped("the user stopped it".into()));
+                }
                 Some(Button::Lost) => {
                     g.lost = true;
                     g.note = Some(format!(
@@ -377,6 +494,23 @@ impl Engine {
             }
         }
         let now = Instant::now();
+        if g.doing.is_some_and(|t| now >= t) {
+            let there = g.target.is_some() || g.steps[g.index].aim == Aim::Window;
+            if there || self.locate(g).is_ok() {
+                self.do_guide_step(g);
+                // Not done and not waiting for an answer: the person takes over.
+                if g.status == Status::Running && g.doing.is_none() && g.note.is_some() {
+                    g.auto = 0;
+                    self.draw_guide(g, false);
+                }
+                return;
+            }
+            if g.started.elapsed() >= GIVES_UP {
+                g.doing = None;
+                g.auto = 0;
+                self.draw_guide(g, false);
+            }
+        }
         let step = g.steps[g.index].clone();
         // Done yet?
         let done = match &step.done {
@@ -401,7 +535,7 @@ impl Engine {
                     }
                 }
                 g.checked = now;
-                hit
+                hit || self.pressed_without_mouse(g, now)
             }
             Done::Next => false,
             _ if now.duration_since(g.read) < READ => false,
@@ -588,8 +722,16 @@ impl Engine {
                 .filter(|t| !t.is_empty()),
             speak: super::flag(&params["speak"]).unwrap_or(false),
             focus: super::flag(&params["focus"]).unwrap_or(false),
+            auto: whole(&params["auto"]).map_or(0, |n| n as usize),
+            alone: super::flag(&params["alone"]).unwrap_or(false),
+            end: params["end"]
+                .as_str()
+                .map(|t| clean(t, 160))
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "All done. Well done!".into()),
             index: 0,
             status: Status::Running,
+            doing: None,
             lost: false,
             wrong: 0,
             started: now,
@@ -603,6 +745,7 @@ impl Engine {
             handle: None,
             rect: None,
             start_value: None,
+            start_flags: None,
             password: false,
             note: None,
             buttons: Vec::new(),

@@ -8,6 +8,10 @@
 //! A step is done when the person clicks the control (the default), types
 //! into it, presses Next on the panel, when it goes away, or when some text
 //! appears (`done:text:'Saved'`).
+//!
+//! As a list, a step may also say how CoMochi does it when asked to, as steps
+//! for `act`: `["slider:Size", "Make it bigger", "typed", ["key right*5"]]`.
+//! Without that, doing a step means clicking its control.
 
 use crate::find::Find;
 use crate::steps::{literal, pixel, split_target, tokens, whole, At};
@@ -42,6 +46,8 @@ pub struct GuideStep {
     pub aim: Aim,
     pub say: String,
     pub done: Done,
+    /// Steps for `act` that do this one; empty for a click on the control.
+    pub does: Vec<Value>,
 }
 
 fn aim(word: &str) -> Result<Aim, String> {
@@ -83,6 +89,11 @@ fn done(word: &str) -> Result<Done, String> {
 
 impl GuideStep {
     pub fn parse(value: &Value) -> Result<GuideStep, String> {
+        let does = match value.get(3) {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(steps)) => steps.clone(),
+            Some(_) => return Err("how to do a step is a list of steps for act".into()),
+        };
         let (target, say, finish) = match value {
             Value::String(text) => {
                 let (target, rest) = split_target(text.trim());
@@ -123,6 +134,7 @@ impl GuideStep {
             aim: aim(&target)?,
             say: say.to_string(),
             done: finish.as_deref().map_or(Ok(Done::Click), done)?,
+            does,
         })
     }
 }
@@ -152,6 +164,13 @@ mod tests {
         assert_eq!(parse("@40,50 'Here'").aim, Aim::Pixel(40.0, 50.0));
         let array = GuideStep::parse(&json!(["Save", "Press Save", "click"])).unwrap();
         assert_eq!(array.say, "Press Save");
+        assert!(array.does.is_empty());
+        let slide = json!(["slider:Size", "Make it bigger", "typed", ["key right*5"]]);
+        assert_eq!(
+            GuideStep::parse(&slide).unwrap().does,
+            [json!("key right*5")]
+        );
+        assert!(GuideStep::parse(&json!(["Save", "Press Save", "click", "x"])).is_err());
         for bad in ["", "Save", "Save 'x' done:later"] {
             assert!(GuideStep::parse(&json!(bad)).is_err(), "{bad}");
         }

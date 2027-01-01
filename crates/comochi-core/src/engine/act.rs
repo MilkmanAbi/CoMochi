@@ -1,6 +1,10 @@
 //! `act`: run steps in order under the rules of the current mode, stop at the
 //! first failure, and say what changed.
 
+mod care;
+
+pub(super) use care::{key_presses, times};
+
 use super::{Call, Engine, Reply};
 use crate::behaviour::{self, Behaviour};
 use crate::find::{self, Find};
@@ -360,6 +364,9 @@ impl Engine {
         };
         let mut rungs: Vec<String> = Vec::new();
         let mut failure = None;
+        // Why it stopped, where the reason given to the agent repeats its words.
+        let mut told = None;
+        let mut notes = self.begin_notes(&batch);
         for (i, step) in parsed.iter().enumerate() {
             let waiting = matches!(step, Step::Wait { .. });
             // Policy can change while a batch runs.
@@ -418,11 +425,21 @@ impl Engine {
                         rungs.push("skipped".into());
                         continue;
                     }
+                    told = Some("it could not find what it was looking for");
                     failure = Some((i, describe(step, &batch.finds), why));
                     break;
                 }
             };
+            if let Err(why) = self.careful(&batch, step) {
+                self.log(call, &info.app, step.name(), step.target(), "asked", false);
+                failure = Some((i, describe(step, &batch.finds), why));
+                break;
+            }
+            let on = self.control_of(&batch, step);
             let result = self.step(&mut batch, step, settle);
+            if result.is_ok() {
+                self.note_step(&mut notes, step, on);
+            }
             batch.fresh &= value_only;
             let (rung, ok) = match &result {
                 Ok(rung) => (rung.as_str(), true),
@@ -437,6 +454,11 @@ impl Engine {
                     rungs.push("skipped".into());
                 }
                 Err(r) => {
+                    told = match r.code {
+                        "bad_key" => Some("that key is not known"),
+                        "bad_action" | "unsupported" => Some("that could not be done there"),
+                        _ => None,
+                    };
                     // These already read as complete sentences.
                     let message = if matches!(r.code, "ref" | "stopped" | "paused") {
                         r.detail
@@ -492,6 +514,21 @@ impl Engine {
         if !only_waiting {
             let opened = self.opened_since(call, &windows_before, follow);
             text.push_str(&opened);
+            let stopped = failure.as_ref().map(|(.., why)| {
+                let first = told.unwrap_or_else(|| why.lines().next().unwrap_or_default());
+                crate::render::clean(first, 160)
+            });
+            // Values are in place when their step returns; anything pressed may
+            // have changed the window, which the person's receipt has to show.
+            let presses = !parsed
+                .iter()
+                .all(|s| matches!(s, Step::Set { .. } | Step::Wait { .. }));
+            let mut looked = observe != "none";
+            if !looked && presses && self.platform.window(info.id).is_some() {
+                looked = self.refresh(&call.session, number, info.id).is_ok();
+            }
+            notes.looked = looked;
+            self.end_notes(call, number, &info, notes, stopped, &opened);
         }
         Ok(Reply {
             ok: failure.is_none(),
@@ -616,6 +653,21 @@ impl Engine {
             return Err(Refusal::new("outside", "that point is not in the window"));
         }
         Ok((x, y))
+    }
+
+    /// How far a swipe goes: that share of the window.
+    fn swipe_by(&mut self, window: WindowId, direction: Direction, percent: u32) -> (i32, i32) {
+        let size = self
+            .platform
+            .window(window)
+            .map_or((0, 0), |w| (w.rect.w, w.rect.h));
+        let part = |length: i32| length * percent as i32 / 100;
+        match direction {
+            Direction::Left => (-part(size.0), 0),
+            Direction::Right => (part(size.0), 0),
+            Direction::Up => (0, -part(size.1)),
+            Direction::Down => (0, part(size.1)),
+        }
     }
 
     /// Whether a screen point is on one of the window's open dialogs.
@@ -797,7 +849,10 @@ impl Engine {
             }
             Step::Key { combo, times } => {
                 let mut rung = "keys";
-                for _ in 0..*times {
+                for n in 0..*times {
+                    if n > 0 {
+                        self.careful_again(batch, combo)?;
+                    }
                     rung = self.platform.key(front, combo, rules)?;
                 }
                 if *times > 1 {
@@ -900,17 +955,7 @@ impl Engine {
                 fingers,
             } => {
                 let start = self.point(batch, *at)?;
-                let size = self
-                    .platform
-                    .window(window)
-                    .map_or((0, 0), |w| (w.rect.w, w.rect.h));
-                let part = |length: i32| length * *percent as i32 / 100;
-                let by = match direction {
-                    Direction::Left => (-part(size.0), 0),
-                    Direction::Right => (part(size.0), 0),
-                    Direction::Up => (0, -part(size.1)),
-                    Direction::Down => (0, part(size.1)),
-                };
+                let by = self.swipe_by(window, *direction, *percent);
                 let gesture = Gesture::Swipe {
                     at: start,
                     by,

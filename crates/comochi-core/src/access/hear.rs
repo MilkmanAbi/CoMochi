@@ -39,7 +39,7 @@ const SENTENCES: [&str; 14] = [
     "press page up",
 ];
 
-const COMMANDS: [(&str, Command); 25] = [
+const COMMANDS: [(&str, Command); 28] = [
     ("help", Command::Help),
     ("what can I say", Command::Help),
     ("where am I", Command::Where),
@@ -61,6 +61,9 @@ const COMMANDS: [(&str, Command); 25] = [
     ("weaker filter", Command::Weaker),
     ("deeper blacks", Command::DeepBlacks),
     ("speak faster", Command::Faster),
+    ("what changed", Command::Changed),
+    ("what did you do", Command::Changed),
+    ("where was i", Command::Resume),
     ("speak slower", Command::Slower),
     ("say that again", Command::Repeat),
     ("be quiet", Command::Hush),
@@ -174,6 +177,24 @@ impl Vocabulary {
             names.push((said, n.name.clone()));
         }
         names.truncate(MOST_NAMES);
+        Vocabulary { names }.shortened()
+    }
+
+    /// Answers to choose from, and nothing else.
+    pub fn choices(answers: &[String]) -> Vocabulary {
+        let mut names: Vec<(String, String)> = Vec::new();
+        for answer in answers.iter().take(MOST_NAMES) {
+            let said = spoken(answer);
+            let known = names.iter().any(|(s, _)| s.eq_ignore_ascii_case(&said));
+            if !said.is_empty() && !known {
+                names.push((said, answer.clone()));
+            }
+        }
+        Vocabulary { names }.shortened()
+    }
+
+    fn shortened(self) -> Vocabulary {
+        let mut names = self.names;
         // "Minimise" is enough for "Minimise Calculator" if nothing else
         // begins with it.
         let first = |s: &str| s.split(' ').next().unwrap_or("").to_lowercase();
@@ -198,7 +219,7 @@ impl Vocabulary {
             .chain(COMMANDS.into_iter().map(|(s, _)| s))
     }
 
-    fn named(&self, said: &str) -> Option<&str> {
+    pub fn named(&self, said: &str) -> Option<&str> {
         self.names
             .iter()
             .find(|(s, _)| s.eq_ignore_ascii_case(said))

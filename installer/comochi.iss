@@ -64,6 +64,7 @@ Name: "startup"; Description: "Show the CoMochi icon in the notification area wh
 Source: "{#BinDir}\mochictl.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\mochid.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\comochi-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BinDir}\comochi-practice.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion

@@ -14,6 +14,8 @@ pub const GUIDE: &str = "guide";
 /// The same abilities in plain words, for small models and for people.
 pub const DO: &str = "do";
 pub const SCREEN: &str = "screen";
+/// The app's own: a window as what it says, asks and lets one press.
+pub const PAGE: &str = "page";
 
 /// Introduces a session: which processes belong to the caller, and optionally
 /// a narrower list of apps it may use.

@@ -40,8 +40,65 @@ button:disabled { opacity: .5; }
 .said.bad { color: var(--bad); border-color: var(--bad); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 form { display: flex; gap: 8px; }
+#chat { overflow-y: auto; }
+.ask-for { flex-direction: column; gap: 8px; margin-top: 4px; }
+.ask-for label { display: flex; flex-direction: column; gap: 4px; }
+.ask-for input, .ask-for select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--soft); border-radius: 4px; padding: 6px 10px; min-height: 36px; }
+.ask-for .buttons { margin-top: 4px; }
+.ask-for p { margin: 0; }
 textarea { flex: 1; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--soft); border-radius: 4px; padding: 6px 10px; resize: none; }
 pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* First-time setup: large, and nothing but itself. 1.125rem is 18px at the usual size. */
+body.setup > header, body.setup > [role=tablist], body.setup > [role=tabpanel] { display: none; }
+body.setup, body.setup #problem button { font-size: 1.125rem; }
+#setup { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#steps { flex: 1; overflow-y: auto; padding: 4px 20px 16px; }
+#setup h1 { font-size: 1.5rem; line-height: 1.25; margin: 16px 0 8px; }
+#setup h2 { font-size: 1.125rem; margin: 20px 0 8px; }
+#setup p { margin: 8px 0; }
+#setup small { font-size: 1.125rem; }
+#setup fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+#setup legend { padding: 0; margin-bottom: 8px; }
+#setup .row { min-height: 56px; }
+#setup input { width: 24px; height: 24px; }
+#setup li { margin: 6px 0; overflow-wrap: anywhere; }
+#setup ul { padding-left: 24px; margin: 8px 0; }
+#setup button, body.setup #problem button { min-height: 44px; min-width: 44px; padding: 8px 14px; }
+#bar { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--line); }
+#next { margin-left: auto; }
+/* The mochi: one question at a time, and nothing but itself. */
+body.start > header, body.start > [role=tablist], body.start > [role=tabpanel] { display: none; }
+body.start { --back: #f7b5b2; --card: #fffaf3; --line: #8f7268; --text: #35201f; --soft: #6b4f4b; --accent: #35201f; --on: #fff; --stop: #b3164f; --leaf: #dbe5c6; font-size: 1.125rem; }
+@media (prefers-color-scheme: dark) { body.start { --back: #3a2226; --card: #241719; --line: #a58788; --text: #fdeee6; --soft: #d6bcb4; --accent: #fbd0c9; --on: #2b191a; --stop: #ff8fb0; --leaf: #3d4a2a; } }
+#start { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#face { display: flex; align-items: center; gap: 12px; padding: 12px 20px 4px; font-weight: 600; }
+#face img { width: 64px; height: 64px; }
+#screen { flex: 1; overflow-y: auto; padding: 4px 20px 16px; display: flex; flex-direction: column; gap: 10px; }
+#screen > * { flex: none; }
+#screen h1 { font-size: 1.625rem; line-height: 1.25; margin: 4px 0; text-wrap: balance; overflow-wrap: anywhere; }
+#screen h1:focus { outline: 0; }
+#screen p, #screen ul { margin: 0; overflow-wrap: anywhere; }
+#screen ul { padding-left: 24px; }
+#screen .soft { color: var(--soft); }
+#screen .note { background: var(--leaf); border-radius: 10px; padding: 10px 14px; white-space: pre-wrap; }
+#start button, #screen input { min-height: 56px; font-size: 1.125rem; border: 2px solid var(--line); border-radius: 14px; padding: 8px 16px; }
+#start button { text-align: left; }
+#start button.main { border-color: var(--accent); font-weight: 600; }
+#screen form { display: flex; gap: 8px; }
+#screen input { flex: 1; min-width: 0; font-family: inherit; color: inherit; background: var(--card); }
+#screen input::placeholder { color: var(--soft); opacity: 1; }
+#start :focus-visible { outline: 4px solid var(--stop); outline-offset: 3px; }
+#start .lit { outline: 6px solid var(--text); outline-offset: 3px; }
+#foot { display: flex; gap: 10px; padding: 12px 20px; border-top: 2px solid var(--line); background: var(--card); }
+#foot #halt { flex: 1; text-align: center; font-weight: 600; background: var(--stop); border-color: var(--stop); color: var(--on); }
+/* Very large words: the room goes to the question. */
+@media (max-width: 320px), (max-height: 420px) {
+  #face, #halt span { display: none; }
+  #screen { padding: 10px 12px; }
+  #screen h1 { font-size: 1.375rem; }
+  #foot { padding: 6px 12px; gap: 8px; }
+  #foot button { min-height: 44px; padding: 4px 12px; }
+}
 </style>
 </head>
 <body>
@@ -49,6 +106,7 @@ pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 1
   <img alt="" src="data:image/png;base64,%MOCHI%">
   <div id="status" role="status">Starting…</div>
   <button id="fix" hidden></button>
+  <button id="to-start">Back to mochi</button>
 </header>
 <div id="problem" role="alert" hidden><span></span><button>Close</button></div>
 <div role="tablist" aria-label="CoMochi">
@@ -62,6 +120,7 @@ pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 1
   <div class="card">
     <label class="row"><span>Agents can use this PC<small>Off stops every connected AI at once.</small></span><input type="checkbox" data-config="agents"></label>
     <label class="row"><span>Ask me before an agent uses a new app</span><input type="checkbox" data-config="approval separate.approval"></label>
+    <label class="row"><span>Ask me before anything is sent, deleted or paid<small>Whichever AI is used. It cannot answer for you.</small></span><input type="checkbox" data-config="confirm"></label>
     <label class="row"><span>Allow terminals</span><input type="checkbox" data-config="shells"></label>
     <label class="row"><span>Allow File Explorer and Start</span><input type="checkbox" data-config="launchers separate.launchers"></label>
   </div>
@@ -84,7 +143,7 @@ pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 1
     <label class="row"><span>Start CoMochi when I sign in<small id="startup-note"></small></span><input type="checkbox" id="startup"></label>
     <label class="row"><span>Look for updates once a day</span><input type="checkbox" data-config="updates"></label>
   </div>
-  <div class="buttons"><button id="open">Open settings folder</button><small id="version"></small></div>
+  <div class="buttons"><button id="again">Set up again</button><button id="open">Open settings folder</button><small id="version"></small></div>
 </div>
 
 <div role="tabpanel" id="connect" aria-labelledby="tab-connect" hidden>
@@ -100,10 +159,31 @@ pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 1
   <div id="choose">
     <h2 id="who">Who should answer?</h2>
     <div class="card" role="radiogroup" aria-labelledby="who">
-      <label class="row"><span>Claude Code<small>Uses your account. Your questions, and what it reads in your windows to answer them, go to Anthropic.</small></span><input type="radio" name="assistant" value="claude"></label>
+      <label class="row"><span>Claude Code<small>Your own account. Your questions, and what it reads in your windows to answer them, go to Anthropic.</small><small data-absent="claude">Not found on this PC.</small></span><input type="radio" name="assistant" value="claude"></label>
+      <label class="row"><span>Codex<small>Your ChatGPT account. The same goes to OpenAI.</small><small data-absent="codex">Not found on this PC.</small></span><input type="radio" name="assistant" value="codex"></label>
       <label class="row"><span>A model on this PC<small>Needs Ollama, LM Studio or similar running. Nothing leaves this PC.</small></span><input type="radio" name="assistant" value="local"></label>
+      <label class="row"><span>An online AI, with a key<small>ChatGPT, Gemini, Claude, OpenRouter and others. You pay that company for what you use.</small></span><input type="radio" name="assistant" value="online"></label>
+      <label class="row"><span>Another AI program<small>Any program that reads a question and writes an answer.</small></span><input type="radio" name="assistant" value="other"></label>
       <label class="row"><span>Nobody</span><input type="radio" name="assistant" value="none"></label>
     </div>
+    <form id="online" class="ask-for" hidden>
+      <h2>Your online AI</h2>
+      <label>Company<select id="ai-service"></select></label>
+      <label id="ai-address" hidden>Its address<input id="ai-url" type="url" placeholder="https://" spellcheck="false"></label>
+      <label>Key<input id="ai-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="ai-key-about"></label>
+      <small id="ai-key-about">You make a key on the company's website. A ChatGPT or Gemini subscription is not a key. Windows keeps it with your passwords, and it is only sent to that company.</small>
+      <div class="buttons"><button type="button" id="ai-find">Show its AIs</button><button type="button" id="ai-forget" hidden>Forget my key</button></div>
+      <label id="ai-which" hidden>Which one<select id="ai-model"></select></label>
+      <div class="buttons"><button class="main" id="ai-use" hidden>Try it and use it</button></div>
+      <p id="ai-says" role="status"></p>
+    </form>
+    <form id="other" class="ask-for" hidden>
+      <h2>Your AI program</h2>
+      <label>Its command<input id="ai-command" spellcheck="false" aria-describedby="ai-command-about"></label>
+      <small id="ai-command-about">It gets the question as its input and has to print the answer. To let it see and use your windows, add CoMochi to it, as shown under Connect. CoMochi cannot limit what else such a program may do, so only use one you trust.</small>
+      <div class="buttons"><button class="main">Use it</button></div>
+      <p id="other-says" role="status"></p>
+    </form>
   </div>
   <div id="log" role="log" aria-label="Conversation" tabindex="0"></div>
   <p id="hint" hidden><small>Agents are off, so it can answer but not see or use your windows.</small></p>
@@ -112,8 +192,80 @@ pre { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; margin: 0; padding: 1
     <button class="main" id="send">Send</button>
     <button type="button" id="stop" hidden>Stop</button>
   </form>
-  <div class="buttons"><button id="change">Change who answers</button></div>
+  <div class="buttons"><button id="changed">What changed?</button><button id="resume">Where was I?</button><button id="change">Change who answers</button></div>
 </div>
+
+<main id="start" aria-label="Mochi" hidden>
+  <div id="face"><img alt="" src="data:image/png;base64,%MOCHI%"><span id="mood"></span></div>
+  <div id="screen"></div>
+  <div id="foot"><button id="halt">Turn <span>everything</span> off</button><button id="more">More</button></div>
+  <p class="unseen" id="live" role="status"></p>
+</main>
+
+<main id="setup" aria-label="Set up CoMochi" hidden>
+  <div id="steps">
+    <section data-step="1">
+      <h1 tabindex="-1">What do you find hard?</h1>
+      <fieldset>
+        <legend>I find it hard to… (choose any)</legend>
+        <div class="card">
+          <label class="row"><input type="checkbox" name="need" value="see"><span>See the screen</span></label>
+          <label class="row"><input type="checkbox" name="need" value="hear"><span>Hear sounds</span></label>
+          <label class="row"><input type="checkbox" name="need" value="move"><span>Use a mouse or keyboard</span></label>
+          <label class="row"><input type="checkbox" name="need" value="read"><span>Read long text</span></label>
+          <label class="row"><input type="checkbox" name="need" value="remember"><span>Remember steps</span></label>
+          <label class="row"><input type="checkbox" id="no-need"><span>None of these</span></label>
+        </div>
+      </fieldset>
+      <p>Nothing changes until you press Finish.</p>
+    </section>
+    <section data-step="2" hidden>
+      <h1 tabindex="-1">What will be turned on</h1>
+      <p id="shortcut"></p>
+      <p id="nothing" hidden>Nothing will be turned on. You can switch things on later.</p>
+      <fieldset id="changes-group">
+        <legend>Clear the box for anything you do not want.</legend>
+        <div class="card" id="changes"></div>
+      </fieldset>
+      <fieldset id="offers-group">
+        <legend><h2>Your choice</h2></legend>
+        <div class="card" id="offers"></div>
+      </fieldset>
+      <div id="tips-group">
+        <h2>Good to know</h2>
+        <ul id="tips"></ul>
+      </div>
+    </section>
+    <section data-step="3" hidden>
+      <h1 tabindex="-1">Do you want an AI helper?</h1>
+      <p>Everything else works without one.</p>
+      <p id="has-helper" hidden></p>
+      <fieldset>
+        <legend class="unseen">AI helper</legend>
+        <div class="card">
+          <label class="row"><input type="radio" name="helper" value="" checked><span>Not now</span></label>
+          <label class="row"><input type="radio" name="helper" value="claude"><span>Claude Code<small>Uses your account. Your questions, and what it reads in your windows to answer them, go to Anthropic.</small></span></label>
+          <label class="row"><input type="radio" name="helper" value="codex"><span>Codex<small>Your ChatGPT account. The same goes to OpenAI.</small></span></label>
+          <label class="row"><input type="radio" name="helper" value="local"><span>A model on this PC<small>Needs Ollama, LM Studio or similar running. Nothing leaves this PC.</small></span></label>
+        </div>
+        <p><small>For any other AI, finish here first. Then choose Chat, and Change who answers.</small></p>
+      </fieldset>
+    </section>
+    <section data-step="4" hidden>
+      <h1 tabindex="-1">Setup is finished</h1>
+      <p id="unchanged" hidden>Nothing was changed.</p>
+      <div id="done-group"><h2>Turned on</h2><ul id="done"></ul></div>
+      <div id="failed-group"><h2>Problems</h2><ul id="failed"></ul></div>
+      <div id="after-group"><h2>Good to know</h2><ul id="after"></ul></div>
+      <p>To change your answers, choose Set up again under Controls.</p>
+    </section>
+  </div>
+  <div id="bar">
+    <button type="button" id="back">Back</button>
+    <button type="button" id="aloud" hidden>Read this to me</button>
+    <button type="button" id="next" class="main">Next</button>
+  </div>
+</main>
 
 <script nonce="%NONCE%">
 "use strict";
@@ -183,9 +335,16 @@ function show(s) {
   $("version").textContent = "CoMochi " + s.version;
   $("config").textContent = s.copy;
   showApps(s.apps);
+  first(s);
+  if (asked || (!s.setup_done && !setup && !dismissed && !mochi.open)) {
+    openSetup(asked?.step, asked?.needs);
+    asked = null;
+  }
 
   const chosen = s.assistant !== "none";
-  for (const r of all("[name=assistant]")) r.checked = r.value === s.assistant;
+  for (const r of all("[name=assistant]")) r.checked = r.value === (wanted || s.assistant);
+  for (const e of all("[data-absent]")) e.hidden = s.ai.here[e.dataset.absent];
+  showAi(s);
   $("choose").hidden = chosen && !choosing;
   $("ask").hidden = !chosen || choosing;
   $("log").hidden = !chosen || choosing;
@@ -230,6 +389,10 @@ function showApps(apps) {
 }
 
 function tab(name, focus) {
+  const who = name === "who";
+  if (who) name = "chat";
+  if (name === "start") return enterStart();
+  leaveStart();
   for (const t of all("[role=tab]")) {
     const on = t.id === "tab-" + name;
     t.setAttribute("aria-selected", on);
@@ -237,7 +400,11 @@ function tab(name, focus) {
     $(t.getAttribute("aria-controls")).hidden = !on;
     if (on && focus) t.focus();
   }
-  if (name === "chat" && !focus) $("question").focus();
+  if (who) {
+    choosing = true;
+    if (state) show(state);
+    (document.querySelector("[name=assistant]:checked") || document.querySelector("[name=assistant]")).focus();
+  } else if (name === "chat" && !focus) $("question").focus();
 }
 for (const t of all("[role=tab]")) {
   t.onclick = () => tab(t.id.slice(4), true);
@@ -252,7 +419,7 @@ for (const t of all("[role=tab]")) {
 for (const box of all("[data-config]")) box.onchange = async () => {
   const names = box.dataset.config.split(" "), on = box.checked;
   for (const name of names) {
-    if (!await change({ do: "config", name, to: name.endsWith("approval") ? (on ? "ask" : "allow") : on })) return;
+    if (!await change({ do: "config", name, to: name.endsWith("approval") || name === "confirm" ? (on ? "ask" : "allow") : on })) return;
   }
 };
 for (const r of all("[name=mode]")) r.onchange = () => change({ do: "mode", to: r.value });
@@ -268,12 +435,84 @@ $("copy").onclick = () => {
   setTimeout(() => $("copied").textContent = "", 4000);
 };
 
+// The ones that need something first are only used once that is there.
+let wanted = "";
 for (const r of all("[name=assistant]")) r.onchange = async () => {
   choosing = true;
+  wanted = ["online", "other"].includes(r.value) ? r.value : "";
+  if (wanted) {
+    show(state);
+    return $(wanted).scrollIntoView({ block: "start" });
+  }
   await change({ do: "access", name: "assistant", to: r.value });
+};
+const aiUrl = () => $("ai-service").value || $("ai-url").value.trim();
+function showAi(s) {
+  const now = wanted || s.assistant;
+  $("online").hidden = now !== "online" || !(choosing || s.assistant === "none");
+  $("other").hidden = now !== "other" || !(choosing || s.assistant === "none");
+  if (!$("ai-service").options.length) {
+    for (const [name, url] of s.ai.services) $("ai-service").add(new Option(name, url));
+    $("ai-service").add(new Option("Another address", ""));
+    if (s.ai.url) {
+      $("ai-service").value = s.ai.services.some(x => x[1] === s.ai.url) ? s.ai.url : "";
+      $("ai-url").value = s.ai.url;
+    }
+    $("ai-command").value = s.ai.command;
+  }
+  $("ai-address").hidden = $("ai-service").value !== "";
+  const kept = s.ai.key && s.ai.url === aiUrl();
+  $("ai-key").placeholder = kept ? "Kept by Windows" : "";
+  $("ai-forget").hidden = !kept;
+}
+function otherPlace() {
+  $("ai-key").value = $("ai-says").textContent = "";
+  $("ai-which").hidden = $("ai-use").hidden = true;
+  showAi(state);
+}
+$("ai-service").onchange = $("ai-url").onchange = otherPlace;
+async function aiAsk(says, waits, request) {
+  const buttons = all(".ask-for button");
+  says.textContent = waits;
+  for (const b of buttons) b.disabled = true;
+  const a = await send(request);
+  for (const b of buttons) b.disabled = false;
+  says.textContent = a.ok ? "" : a.text;
+  return a;
+}
+$("ai-find").onclick = async () => {
+  const a = await aiAsk($("ai-says"), "Asking the company\u2026", { do: "ai-models", url: aiUrl(), key: $("ai-key").value });
+  if (!a.ok) return;
+  $("ai-model").replaceChildren(...JSON.parse(a.text).map(m => new Option(m.replace(/^models\//, ""), m)));
+  if (state.ai.model) $("ai-model").value = state.ai.model;
+  if ($("ai-model").selectedIndex < 0) $("ai-model").selectedIndex = 0;
+  $("ai-which").hidden = $("ai-use").hidden = false;
+  $("ai-model").focus();
+};
+$("online").onsubmit = async e => {
+  e.preventDefault();
+  if ($("ai-use").hidden) return $("ai-find").onclick();
+  const a = await aiAsk($("ai-says"), "Trying it\u2026", { do: "ai-online", url: aiUrl(), model: $("ai-model").value, key: $("ai-key").value });
+  if (!a.ok) return;
+  $("ai-key").value = wanted = "";
+  show(state);
+  $("ai-says").textContent = "It works. " + state.ai.name + " answers your questions now.";
+};
+$("ai-forget").onclick = async () => {
+  wanted = "";
+  if ((await aiAsk($("ai-says"), "", { do: "ai-forget", url: aiUrl() })).ok) show(state);
+};
+$("other").onsubmit = async e => {
+  e.preventDefault();
+  const a = await aiAsk($("other-says"), "", { do: "ai-other", command: $("ai-command").value });
+  if (!a.ok) return;
+  wanted = "";
+  show(state);
+  $("other-says").textContent = "It answers your questions now.";
 };
 $("change").onclick = () => {
   choosing = !choosing;
+  wanted = "";
   show(state);
   if (!choosing) $("question").focus();
 };
@@ -303,9 +542,690 @@ $("ask").onsubmit = async e => {
 $("question").onkeydown = e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("ask").requestSubmit(); }
 };
+for (const what of ["changed", "resume"]) $(what).onclick = async () => {
+  const answer = await send({ do: "recent", what });
+  say(answer.text, answer.ok ? "" : "bad");
+};
 $("stop").onclick = () => send({ do: "chat-stop" });
 
+// First-time setup. Only Finish changes anything.
+let setup = null, dismissed = false, asked = null;
+
+const needs = () => all("[name=need]").filter(b => b.checked).map(b => b.value);
+function list(id, texts) {
+  $(id).replaceChildren(...texts.map(t => make("li", t)));
+}
+function hush() {
+  window.speechSynthesis?.cancel();
+  $("aloud").textContent = "Read this to me";
+}
+function step(n) {
+  hush();
+  setup.step = n;
+  for (const s of all("[data-step]")) s.hidden = s.dataset.step !== String(n);
+  $("next").textContent = n === 3 ? "Finish" : n === 4 ? "Close" : "Next";
+  $("steps").scrollTop = 0;
+  document.querySelector(`[data-step="${n}"] h1`).focus();
+}
+async function openSetup(at = 1, chosen = []) {
+  setup = { step: 1, removed: new Set(), added: new Set(), busy: false };
+  for (const b of all("[name=need]")) b.checked = chosen.includes(b.value);
+  $("no-need").checked = false;
+  document.querySelector("[name=helper]").checked = true;
+  leaveStart();
+  document.body.classList.add("setup");
+  $("setup").hidden = false;
+  step(1);
+  if (at === 2) await review();
+  if (at === 3) step(3);
+}
+function closeSetup() {
+  hush();
+  setup = null;
+  dismissed = true;
+  complain("");
+  document.body.classList.remove("setup");
+  $("setup").hidden = true;
+  tab(mochi.back ? "start" : "controls", true);
+}
+/** A box for each setting; `apart` holds the ones the person turned the other way. */
+function boxes(id, changes, apart, usual) {
+  $(id).replaceChildren(...changes.filter(c => !c.part_of).map(c => {
+    const row = make("label", "", "row"), box = make("input");
+    box.type = "checkbox";
+    box.checked = apart.has(c.name) !== usual;
+    box.onchange = () => box.checked === usual ? apart.delete(c.name) : apart.add(c.name);
+    const parts = changes.filter(p => p.part_of === c.name).map(p => p.says);
+    row.append(box, make("span", [c.says, ...parts].join(" ")));
+    return row;
+  }));
+  $(id + "-group").hidden = !changes.length;
+}
+async function review() {
+  const mine = setup;
+  const answer = await send({ do: "setup-plan", needs: needs() });
+  if (setup !== mine) return;
+  complain(answer.ok ? "" : answer.text);
+  if (!answer.ok) return;
+  const plan = JSON.parse(answer.text);
+  const leader = state.leader.split("+").map(k => k[0].toUpperCase() + k.slice(1)).join("+");
+  $("shortcut").textContent = "The access tools shortcut is " + leader + ". Press it, then one key.";
+  $("nothing").hidden = !!plan.changes.length;
+  boxes("changes", plan.changes, setup.removed, true);
+  boxes("offers", plan.offers, setup.added, false);
+  list("tips", plan.tips);
+  $("tips-group").hidden = !plan.tips.length;
+  step(2);
+}
+async function finish() {
+  const mine = setup;
+  mine.busy = true;
+  $("next").textContent = "Setting up…";
+  const answer = await send({
+    do: "setup-apply", needs: needs(), removed: [...mine.removed], added: [...mine.added],
+    assistant: all("[name=helper]").find(r => r.checked).value,
+  });
+  if (setup !== mine) return;
+  mine.busy = false;
+  complain(answer.ok ? "" : answer.text);
+  if (!answer.ok) { $("next").textContent = "Finish"; return; }
+  const report = JSON.parse(answer.text);
+  list("done", report.done);
+  list("failed", report.failed);
+  list("after", report.tips);
+  for (const [group, items] of [["done", report.done], ["failed", report.failed], ["after", report.tips]]) {
+    $(group + "-group").hidden = !items.length;
+  }
+  $("unchanged").hidden = !!(report.done.length || report.failed.length);
+  step(4);
+  if (!report.finished) complain("Nothing could be turned on. Go back and press Finish to try again.");
+}
+$("again").onclick = () => openSetup();
+$("back").onclick = () => {
+  if (setup.busy) return;
+  if (setup.step === 1) return closeSetup();
+  complain("");
+  step(setup.step - 1);
+};
+$("next").onclick = () => {
+  if (setup.busy) return;
+  if (setup.step === 1) return review();
+  if (setup.step === 2) {
+    const has = state.assistant !== "none";
+    $("has-helper").hidden = !has;
+    $("has-helper").textContent = has ? "You already have " + state.ai.name + ". Not now keeps it." : "";
+    return step(3);
+  }
+  if (setup.step === 3) return finish();
+  closeSetup();
+};
+$("no-need").onchange = e => {
+  if (e.target.checked) for (const b of all("[name=need]")) b.checked = false;
+};
+for (const b of all("[name=need]")) b.onchange = () => { if (b.checked) $("no-need").checked = false; };
+$("aloud").hidden = !window.speechSynthesis;
+$("aloud").onclick = () => {
+  if ($("aloud").textContent !== "Read this to me") return hush();
+  // What is on screen, with whether each box is ticked.
+  const shown = document.querySelector(`[data-step="${setup.step}"]`);
+  const text = [...shown.querySelectorAll("h1, h2, p, li, legend, label")]
+    .filter(e => e.offsetParent && !e.closest("legend h2"))
+    .map(e => {
+      const box = e.querySelector("input");
+      return e.innerText + (box ? (box.checked ? ". Chosen." : ". Not chosen.") : "");
+    });
+  const words = new SpeechSynthesisUtterance(text.join(". ").replace(/\bcomochi\b/gi, "coh-moachi").replace(/\bmochi\b/gi, "moachi"));
+  words.onend = () => $("aloud").textContent = "Read this to me";
+  $("aloud").textContent = "Stop reading";
+  speechSynthesis.speak(words);
+};
+
+// The mochi: what do you want to do? One screen at a time; the same tasks for
+// everyone, done by the guide in the real windows.
+const mochi = {
+  open: false, ready: false, back: false,
+  // What is kept between times.
+  ways: { met: false, voice: false, one: false, times: {}, paused: null, before: {} },
+  at: "home", task: null, guide: 0, step: 0, done: 0, how: "", note: "", escape: 0, drawn: 0, run: 0,
+};
+const act = (label, does, main) => ({ label, does, main });
+const taskNamed = id => state.tasks.find(t => t.id === id);
+
+function keep() { send({ do: "mochi", to: mochi.ways }); }
+function enterStart() {
+  mochi.open = true;
+  mochi.back = false;
+  document.body.classList.add("start");
+  $("start").hidden = false;
+  if (mochi.ready) draw();
+}
+function leaveStart() {
+  if (!mochi.open) return;
+  mochi.open = false;
+  document.body.classList.remove("start");
+  $("start").hidden = true;
+  stopScan();
+}
+/** Once it is known how things are. */
+function first(s) {
+  if (mochi.ready) return;
+  mochi.ready = true;
+  Object.assign(mochi.ways, s.mochi);
+  mochi.at = mochi.ways.met ? "home" : "hello";
+  if (mochi.asked) Object.assign(mochi, mochi.asked, { task: taskNamed(mochi.asked.id) });
+  else if (mochi.ways.voice || mochi.ways.one) tools();
+  if (mochi.open) draw();
+}
+/** A mouse press on the spot of the last one, too soon to have read what is there now. */
+function again(e) {
+  if (!e.detail) return false; // A key or a screen reader.
+  const was = mochi.spot, now = { x: e.clientX, y: e.clientY, t: Date.now() };
+  if (was && now.t - was.t < 1200 && Math.hypot(now.x - was.x, now.y - was.y) < 24) return true;
+  mochi.spot = now;
+  return false;
+}
+function go(at, more) {
+  mochi.note = "";
+  Object.assign(mochi, { at }, more);
+  draw();
+}
+
+/** What a screen says and offers: [mood, heading, words, parts]. */
+function screen() {
+  const t = mochi.task, w = mochi.ways;
+  switch (mochi.at) {
+    case "hello": return ["Nice to meet you", "Hello, I'm mochi. How should I work with you?", "You can change this later.", [
+      ...(state.reader ? [act("Work with my screen reader", () => meet({}), true)] : [act("Talk out loud", () => meet({ voice: true }), true), act("Stay quiet", () => meet({}))]),
+      act("Let me use just one button", () => meet({ one: true })),
+      act("Show me more choices", () => { mochi.back = true; openSetup(); }),
+    ]];
+    case "home": {
+      const p = w.paused && taskNamed(w.paused.id);
+      if (p) return ["You stopped part way", `Carry on with \u201c${p.name}\u201d?`, w.paused.done ? "I will do the steps you finished again, then you go on." : "", [
+        act("Carry on", () => begin(p, "resume"), true), act("Do something else", () => { w.paused = null; keep(); go("home"); }),
+      ]];
+      const open = mochi.begun;
+      return ["Hello, I'm mochi", "What do you want to do?", "", [
+        open && act(`Carry on with \u201c${short(pageName(open.title), 40)}\u201d`, () => visit(open.w), true),
+        act("Help me with what's open", () => windows(), !open), ...state.tasks.map(x => act(x.name, () => go("how", { task: x }))), "ask"]];
+    }
+    case "how": {
+      const learnt = w.times[t.id] || 0, mine = Math.max(0, t.did.length - 1 - learnt);
+      return ["Happy to help", t.name, "How should I help?", [
+        act("Do it for me", () => begin(t, "do"), true),
+        act(mine ? `Teach me. I do ${mine} of ${t.did.length} steps, you do the rest` : "Teach me. You are ready to do every step", () => begin(t, "teach")),
+        act("Show me, and I press everything", () => begin(t, "show")),
+        act("Go back", () => go("home")),
+      ]];
+    }
+    case "where": return ["Any page or app", "Which one do you need help with?", mochi.list.length ? "" : "Nothing is open that I can read. Open it first, then try again.", [
+      ...mochi.list.map(x => act(x.name, () => visit(x.w))), act("Look again", () => windows()), act("Go back", () => go("home")),
+    ]];
+    case "page": case "read": case "find": case "ask": case "check": return pageScreen();
+    case "web": return ["Let's look", `Look up \u201c${mochi.wish}\u201d on the web?`, "I open it in your browser. Then choose Help me with what's open.", [
+      act("Yes, open it", async () => { await send({ do: "page-web", to: mochi.wish }); go("waiting"); }, true), act("Go back", () => go("home")),
+    ]];
+    case "waiting": return ["Your browser is opening", "Ready when you are.", "When the page has loaded, I can help you with it.", [
+      act("Help me with this page", () => windows(true), true), act("Go back", () => go("home")),
+    ]];
+    case "opening": return ["One moment", "I am opening it for you.", "", []];
+    case "busy": {
+      const n = Math.min(mochi.step + 1, t.did.length);
+      return [`Step ${n} of ${t.did.length}`, t.name, "Look for the box with the arrow. It says what to do, and has its own Stop.", [
+        act("Stop this", () => halt(false), true),
+        mochi.step ? { list: t.did.slice(0, mochi.step), title: "Done so far:" } : "",
+      ]];
+    }
+    case "done": return ["All done", mochi.how === "undo" ? "It is back as it was." : t.end, "", [
+      { list: mochi.how === "undo" ? [] : t.did, title: "What changed:" },
+      ...(t.undo && mochi.how !== "undo" ? [act(t.undo, () => begin(t, "undo"))] : []),
+      act("Do something else", () => go("home"), true),
+    ]];
+    case "stopped": return ["You decide", "Okay, I stopped.", mochi.done ? "Done before you stopped: " + t.did.slice(0, mochi.done).join(", ") + "." : "Nothing was changed.", [
+      act("Do something else", () => { mochi.ways.paused = null; keep(); go("home"); }, true), act("Carry on with it", () => begin(t, "resume")),
+    ]];
+    case "trouble": return ["Something went wrong", "I could not do that.", "", [
+      act("Try again", () => begin(t, mochi.how), true), act("Do something else", () => go("home")),
+    ]];
+    case "more": return ["You don't need these", "More", "", [
+      act("What changed?", async () => { const a = await send({ do: "recent", what: "changed" }); mochi.note = a.text; draw(false); }),
+      ...(state.reader ? [] : [act("Change how I sound", () => go("voice"))]),
+      act("Change how you work with me", () => go("hello")),
+      act("All settings, for you or a helper", () => tab("controls", true)),
+      act("Go back", () => go("home"), true),
+    ]];
+    case "voice": {
+      const now = state.voice || { name: "", speed: 0 }, many = new Set(state.voices.map(v => v.language)).size > 1;
+      const is = v => now.name && v.full.toLowerCase().includes(now.name.toLowerCase());
+      return ["Hear it, then decide", "How should I sound?", "Choose one and I will say hello with it.", [
+        act("The usual voice" + (now.name ? "" : " (chosen now)"), () => sound({ name: "" })),
+        ...state.voices.map(v => act(v.name + (many ? `, ${v.language}` : "") + (is(v) ? " (chosen now)" : ""), () => sound({ name: v.full }))),
+        now.speed > -8 && act("Talk slower", () => sound({ speed: now.speed - 2 })),
+        now.speed < 8 && act("Talk faster", () => sound({ speed: now.speed + 2 })),
+        act("Go back", () => go("more"), true),
+      ]];
+    }
+    case "off": return ["Mochi is asleep", "Everything is off.", "No voice, no guide, no pressing.", [
+      act("Turn mochi back on", () => wake(), true), act("Close CoMochi", () => { send({ do: "quit" }); }),
+    ]];
+  }
+}
+
+function draw(fresh = true) {
+  if (!mochi.open) return;
+  const [mood, title, words, parts] = screen(), box = $("screen");
+  const place = [...box.querySelectorAll("button, input")].indexOf(document.activeElement);
+  const typed = $("wish")?.value || "";
+  const kept = fresh ? {} : Object.fromEntries([...box.querySelectorAll("form[data-form]")].map(f => [f.dataset.form, f.querySelector("input").value]));
+  box.replaceChildren();
+  const h = make("h1", title);
+  h.tabIndex = -1;
+  box.append(h);
+  if (words) box.append(make("p", words));
+  if (mochi.note) box.append(make("p", mochi.note, "note"));
+  const spoken = [];
+  for (const p of parts) {
+    if (!p) continue;
+    if (p.form) { box.append(answerForm(p, kept[p.form])); spoken.push(p.label); continue; }
+    if (p === "ask") { box.append(wishForm(fresh ? "" : typed)); spoken.push("or type what you want"); continue; }
+    if (p.text) { box.append(make("p", p.text)); continue; }
+    if (p.list) {
+      if (!p.list.length) continue;
+      const ul = make("ul");
+      ul.append(...p.list.map(x => make("li", x)));
+      box.append(make("p", p.title), ul);
+      continue;
+    }
+    const b = make("button", p.label, p.main ? "main" : "");
+    b.type = "button";
+    // A shaky second press is not an answer to the next question.
+    b.onclick = e => { if (Date.now() - mochi.drawn > 500 && !again(e)) p.does(); };
+    box.append(b);
+    spoken.push(p.label);
+  }
+  $("mood").textContent = mood;
+  $("foot").hidden = mochi.at === "off";
+  $("more").hidden = ["more", "hello", "busy", "opening"].includes(mochi.at);
+  if (fresh) {
+    mochi.drawn = Date.now();
+    box.scrollTop = 0;
+    h.focus();
+  } else if (place >= 0) (box.querySelectorAll("button, input")[place] || h).focus();
+  const end = x => /[.?!]$/.test(x) ? x : x + ".";
+  // A screen reader says the heading when it gets the focus.
+  $("live").textContent = [fresh ? "" : title, words, mochi.note].filter(Boolean).join(" ");
+  const speaks = mochi.ways.voice || (mochi.at === "hello" && !state.reader);
+  // While the guide is up, it is the one that speaks.
+  if (mochi.sample) say_aloud(mochi.sample);
+  else if (speaks && mochi.at !== "busy") {
+    const hint = mochi.at !== "hello" ? "" : "Press the Space bar for the first choice, or Tab to hear the others. ";
+    say_aloud([end(title), words && end(words), mochi.note && end(mochi.note), hint, spoken.length ? "You can choose: " + spoken.join("; ") + "." : ""].filter(Boolean).join(" "));
+  }
+  waitForOne();
+}
+/** Changes the voice or its speed, and lets the person hear it. */
+async function sound(to) {
+  const now = { name: "", speed: 0, ...state.voice, ...to };
+  const [name, value] = "name" in to ? ["voice", to.name || "default"] : ["speed", String(to.speed)];
+  const a = await send({ do: "access", name, to: value });
+  if (a.ok) state.voice = now;
+  mochi.note = a.ok ? "" : a.text;
+  mochi.sample = a.ok ? "Hello, I'm mochi. This is how I sound." : "";
+  draw(false);
+  mochi.sample = "";
+}
+function say_aloud(text) { send({ do: "say", text }); }
+
+function wishForm(text) {
+  const form = make("form"), box = make("input"), b = make("button", "Go", "main");
+  box.id = "wish";
+  box.autocomplete = "off";
+  box.placeholder = "Or type it here";
+  box.setAttribute("aria-label", "Or type what you want to do");
+  box.value = text;
+  form.append(box, b);
+  form.onsubmit = e => {
+    e.preventDefault();
+    const wish = box.value.trim(), low = wish.toLowerCase();
+    if (!wish) return;
+    const t = state.tasks.find(t => t.words.some(w => low.includes(w)));
+    if (t) return go("how", { task: t });
+    if (state.assistant !== "none") {
+      // Asking sends words to the person's own AI, so it is never done unasked.
+      tab("chat");
+      $("question").value = wish;
+      return;
+    }
+    go("web", { wish: wish.replace(/^(go to|open|look up|search for|find|buy) /i, "") });
+  };
+  return form;
+}
+
+// Whatever is open: what it says, what it asks, one thing at a time. Nothing
+// here knows any site. An answer stays on the PC: it goes into the page only.
+const OWN = "Please fill this in yourself. I don't type or keep passwords and card details.";
+const short = (t, n = 60) => t.length > n ? t.slice(0, n - 1) + "\u2026" : t;
+const pageName = t => t.replace(/ - (Profile \d+|Personal|Work)?( - )?(Microsoft\W*Edge|Google Chrome|Brave|Mozilla Firefox)$/, "").replace(/ and \d+ more pages?.*$/, "");
+
+/** Asks for something about the window; null when the person has gone on. */
+async function ofPage(what, more = {}) {
+  const run = ++mochi.run;
+  const at = mochi.at;
+  mochi.note = "One moment...";
+  draw(false);
+  const a = await send({ do: what, w: mochi.w, ...more });
+  // What was pressed came to the front, over the question.
+  if (what !== "page-windows" && what !== "page-look") await send({ do: "front" });
+  if (run !== mochi.run || mochi.at !== at) return null;
+  mochi.note = a.ok ? "" : a.text;
+  if (!a.ok) { draw(false); return null; }
+  return a.text ? JSON.parse(a.text) : {};
+}
+async function windows(first) {
+  const a = await ofPage("page-windows");
+  if (!a) return;
+  const list = a.windows.filter(x => x.title).sort((x, y) => x.minimized - y.minimized)
+    .slice(0, 8).map(x => ({ w: x.w, name: short(pageName(x.title)) }));
+  if (first && list.length) return visit(list[0].w);
+  go("where", { list });
+}
+async function visit(w) {
+  if (w !== mochi.w) mochi.left = "";
+  mochi.w = w;
+  const page = await ofPage("page-look");
+  if (page) go("page", { page, q: 0, part: 0, found: null });
+}
+/** Passages long enough to be worth a screen, short enough to follow. */
+function passages() {
+  const out = [];
+  for (const t of mochi.page.says) {
+    if (out.length && (out.at(-1) + t).length < 260) out[out.length - 1] += "\n" + t;
+    else out.push(t);
+  }
+  return out;
+}
+async function press(x) {
+  const was = mochi.page.title, page = await ofPage("page-press", { r: x.r });
+  if (page) go("page", { page, q: 0, part: 0, found: null, left: page.title !== was ? was : "", begun: null });
+}
+/** A wrong page is no dead end. */
+async function pageBefore() {
+  const was = mochi.page.title, page = await ofPage("page-back");
+  if (!page) return;
+  go("page", { page, q: 0, part: 0, found: null, left: "" });
+  if (page.title === was) { mochi.note = "This page would not go back. The one before may be in another tab."; draw(false); }
+}
+async function ask(at) {
+  const p = mochi.page;
+  if (at && !mochi.fix) mochi.begun = { title: p.title, w: mochi.w, at };
+  if (at >= p.ask.length) return go("check");
+  const q = p.ask[at];
+  go("ask", { q: at });
+  // A list must be opened before its choices can be read.
+  if (q.kind === "choice" && !q.options.length) {
+    const page = await ofPage("page-open", { r: q.r });
+    if (page) { mochi.page = page; mochi.opened = q.r; draw(false); }
+  }
+}
+async function answer(to) {
+  const at = mochi.q, r = mochi.page.ask[at].r, back = mochi.fix;
+  const page = await ofPage("page-answer", { r, to });
+  if (!page) return;
+  mochi.page = page;
+  // An answer can bring up new questions before the next.
+  const now = page.ask.findIndex(q => q.r === r);
+  mochi.fix = false;
+  return back ? go("check") : ask((now < 0 ? at : now) + 1);
+}
+async function theirs(q) {
+  const a = await send({ do: "page-show", w: mochi.w, r: q.r, say: `Fill in ${q.label || "this box"} yourself. Then press Done, next.`, speak: mochi.ways.voice });
+  const run = ++mochi.run;
+  if (!a.ok) { mochi.note = "I can't point to it. Please find it on the page."; return draw(false); }
+  const guide = Number(/^g(\d+)/.exec(a.text)?.[1]);
+  mochi.note = "I am pointing to it on the page.";
+  draw(false);
+  for (;;) {
+    await new Promise(r => setTimeout(r, 500));
+    if (run !== mochi.run) { send({ do: "task-stop", guide }); return; }
+    const now = await send({ do: "task-now", guide });
+    if (!/^g\d+ step /.test(now.text)) break;
+  }
+  const page = await ofPage("page-look");
+  await send({ do: "front" });
+  if (page) { mochi.page = page; draw(); }
+}
+
+function pageScreen() {
+  const p = mochi.page, title = short(pageName(p.title), 70);
+  const back = act("Go back", () => go("page", { found: null }));
+  if (mochi.at === "page") {
+    const n = p.ask.length, left = p.ask.filter(q => !q.done).length;
+    // Someone who took a break goes on where they stopped.
+    const begun = mochi.begun?.title === p.title && mochi.begun.at;
+    const asks = begun ? act("Carry on where you stopped", () => ask(begun), true)
+      : act(n === 1 ? "Answer its question" : `Answer its ${n} questions, one at a time`, () => ask(0), true);
+    return ["I read the page", title, p.human ? "This page checks that you are a person. I can't do that part for you. If the pictures are hard, look for a sound button." : "", [
+      n && left ? asks : "", p.says.length ? act("Read it to me", () => go("read", { part: 0 }), !n) : "",
+      p.search ? { form: "search", label: "Search here", go: to => seek(to) } : "",
+      p.press.length ? act("Find a button or link", () => go("find", { found: null })) : "",
+      n && !left ? act("See its answers and choices", () => go("check")) : "",
+      p.web && mochi.left ? act("Go back to the page before", () => pageBefore()) : "",
+      act("Look at the page again", () => visit(mochi.w)), act("Choose another", () => windows()), act("Do something else", () => go("home")),
+      !n && !p.says.length && !p.press.length ? { text: "I can't read this one. Its maker did not label it." } : "",
+    ]];
+  }
+  if (mochi.at === "read") {
+    const all = passages(), at = mochi.part;
+    return [`Part ${at + 1} of ${all.length}`, title, all[at], [
+      at + 1 < all.length ? act("Next part", () => go("read", { part: at + 1 }), true) : "",
+      at ? act("The part before", () => go("read", { part: at - 1 })) : "", back,
+    ]];
+  }
+  if (mochi.at === "find") {
+    const look = text => {
+      const want = text.toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = p.press.filter(x => want.every(w => x.name.toLowerCase().includes(w)));
+      hits.sort((x, y) => x.name.length - y.name.length);
+      mochi.found = hits.filter((x, i) => hits.findIndex(y => y.name === x.name) === i).slice(0, 6);
+      mochi.note = mochi.found.length ? "" : `Nothing here is called \u201c${text}\u201d. Try one word, such as basket or next.`;
+      draw(!!mochi.found.length);
+    };
+    return ["I will look for it", mochi.found?.length ? "Which one shall I press?" : "What are you looking for?", `Looking in \u201c${title}\u201d.`, [
+      ...(mochi.found || []).map(x => act(short(x.name, 90), () => press(x))),
+      { form: "find", label: mochi.found?.length ? "Or look for something else" : "One or two words from it", go: look },
+      mochi.note ? act("Look in another window", () => windows()) : "", back,
+    ]];
+  }
+  if (mochi.at === "check") {
+    const missing = p.ask.filter(q => q.must && !q.done);
+    return ["Nearly there", "Check your answers", missing.length ? `Still empty, and the page needs it: ${missing.map(q => q.label).join(", ")}.` : "Nothing is sent until you press the last button.", [
+      ...p.ask.map((q, i) => act(`${q.label || "No name"}: ${q.kind === "own" || q.kind === "nameless" ? (q.done ? "filled in by you" : "empty") : q.value || "empty"}. Change`, () => { mochi.fix = true; ask(i); })),
+      ...p.ends.map(x => act(`Press \u201c${short(x.name)}\u201d on the page`, () => press(x), true)), back,
+    ]];
+  }
+  const q = p.ask[mochi.q], n = p.ask.length, fix = mochi.fix;
+  const skip = act(fix ? "Leave it as it is" : q.must ? "Not now" : "Skip this", () => { mochi.fix = false; fix ? go("check") : ask(mochi.q + 1); });
+  const before = !fix && mochi.q ? act("The question before", () => ask(mochi.q - 1)) : "";
+  const pick = (name, now) => act(now && q.done ? `${name} (chosen now)` : name, () => answer(name), now && q.done);
+  const head = [fix ? "Change your answer" : `Question ${mochi.q + 1} of ${n}`, q.label || "This box has no name on the page"];
+  const must = q.must ? "The page needs this one." : "";
+  const rest = [skip, before, act("Back to the page", () => { mochi.fix = false; go("page"); })];
+  if (q.kind === "own" || q.kind === "nameless") return [...head, q.kind === "own" ? OWN : "This page did not name these choices, so I can't read them to you. I can show you where they are.", [act("Show me where", () => theirs(q), !q.done), act("It is filled in", () => { mochi.fix = false; fix ? go("check") : ask(mochi.q + 1); }, q.done), ...rest]];
+  if (q.kind === "text" || (q.kind === "choice" && !q.options.length && mochi.opened === q.r)) return [...head, must, [{ form: "answer", label: q.label || "Your answer", value: q.value, button: "Next", go: answer }, ...rest]];
+  const options = q.kind === "yesno" ? ["Yes", "No"] : q.options.map(o => o.name);
+  return [...head, options.length ? must : "I am opening the list.", [...options.map(o => pick(o, o === q.value)), ...rest]];
+}
+async function seek(to) {
+  const was = mochi.page.title, page = await ofPage("page-search", { r: mochi.page.search, to });
+  if (page) go("page", { page, q: 0, part: 0, found: null, left: page.title !== was ? was : "" });
+}
+function answerForm(p, kept) {
+  const form = make("form"), box = make("input"), b = make("button", p.button || "Go", "main");
+  box.autocomplete = "off";
+  box.value = kept ?? (p.value || "");
+  form.dataset.form = p.form;
+  box.placeholder = p.form === "answer" ? "" : p.label;
+  box.setAttribute("aria-label", p.label);
+  form.append(box, b);
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (box.value.trim() && Date.now() - mochi.drawn > 500) p.go(box.value.trim());
+  };
+  return form;
+}
+
+async function meet(ways) {
+  const was = mochi.ways;
+  mochi.ways = { ...was, met: true, voice: false, one: false, ...ways };
+  keep();
+  await tools(was);
+  go("home");
+}
+/** The tools these ways need, and no others of the person's. */
+async function tools(was = {}) {
+  const w = mochi.ways;
+  const set = (name, to) => send({ do: "access", name, to });
+  if (w.one) await set("switch", "space");
+  else if (was.one) await set("switch", "none");
+  if (w.voice) await set("speak_focus", "on");
+  if (w.voice || w.one) {
+    const a = await set("on", "on");
+    if (!a.ok) mochi.note = a.text;
+  }
+}
+
+async function begin(t, how) {
+  const w = mochi.ways, n = t.did.length, run = ++mochi.run;
+  const resume = how === "resume" ? (w.paused?.id === t.id ? w.paused : { done: mochi.done, how: "show" }) : null;
+  const auto = how === "do" || how === "undo" ? n
+    : how === "teach" ? Math.max(0, n - 1 - (w.times[t.id] || 0))
+    : resume ? (resume.how === "do" ? n : resume.done) : 0;
+  go("opening", { task: t, how: resume ? resume.how : how, done: 0, step: 0 });
+  const back = how === "undo" ? w.before[t.id] : undefined;
+  const a = await send({ do: "task", task: t.id, auto, speak: w.voice, back });
+  if (run !== mochi.run) {
+    if (a.ok) send({ do: "task-stop", guide: JSON.parse(a.text).guide });
+    return;
+  }
+  if (!a.ok) {
+    await send({ do: "front" });
+    go("trouble");
+    mochi.note = a.text;
+    return draw(false);
+  }
+  const begun = JSON.parse(a.text);
+  if (how !== "undo" && !resume) w.before[t.id] = begun.before;
+  w.paused = null;
+  keep();
+  go("busy", { guide: begun.guide, step: begun.skipped });
+  follow(run, begun.skipped);
+}
+/** Until the guide ends, however it does. */
+async function follow(run, skipped) {
+  while (run === mochi.run) {
+    await new Promise(r => setTimeout(r, 400));
+    const a = await send({ do: "task-now", guide: mochi.guide });
+    if (run !== mochi.run) return;
+    const at = /^g\d+ step (\d+)\//.exec(a.text);
+    if (at) {
+      const step = skipped + Number(at[1]) - 1;
+      if (step !== mochi.step) { mochi.step = step; draw(false); }
+      continue;
+    }
+    mochi.run++;
+    await ended(a.ok && / done: /.test(a.text), a.ok ? "" : a.text);
+    return;
+  }
+}
+async function ended(finished, why) {
+  const w = mochi.ways, t = mochi.task, how = mochi.how;
+  await send({ do: "front" });
+  if (finished) {
+    const real = await send({ do: "task-check", task: t.id, before: w.before[t.id], back: how === "undo" });
+    if (!real.ok) { go("trouble"); mochi.note = real.text; return draw(false); }
+    if (how === "teach") w.times[t.id] = (w.times[t.id] || 0) + 1;
+    w.paused = null;
+    keep();
+    return go("done");
+  }
+  if (how !== "undo") w.paused = { id: t.id, done: mochi.step, how };
+  keep();
+  go("stopped", { done: how === "undo" ? 0 : mochi.step });
+  if (why) { mochi.note = why; draw(false); }
+}
+/** Stops what is going on; with `all`, everything. */
+async function halt(all) {
+  const was = mochi.at, guide = mochi.guide;
+  mochi.run++;
+  stopScan();
+  if (was === "busy") {
+    if (mochi.how !== "undo") mochi.ways.paused = { id: mochi.task.id, done: mochi.step, how: mochi.how };
+    keep();
+    go(all ? "off" : "stopped", { done: mochi.how === "undo" ? 0 : mochi.step });
+  } else if (all) go("off");
+  else go("home");
+  if (was === "busy") await send({ do: "task-stop", guide });
+  if (!all) return;
+  await send({ do: "chat-stop" });
+  await send({ do: "access", name: "on", to: "off" });
+  if (mochi.ways.voice) say_aloud("Everything is off.");
+}
+async function wake() {
+  await tools();
+  go("home");
+}
+
+// Someone with one button cannot Tab to the choice that says so: if nobody
+// answers hello, the choices light up one after another and Space takes one.
+let scanWait = 0, scanStep = 0, lit = -1;
+function stopScan() {
+  clearTimeout(scanWait);
+  clearInterval(scanStep);
+  lit = -1;
+  for (const b of all(".lit")) b.classList.remove("lit");
+}
+function waitForOne() {
+  stopScan();
+  if (mochi.at === "hello" && mochi.open) scanWait = setTimeout(() => {
+    let steps = 0;
+    const step = () => {
+      const list = [...$("screen").querySelectorAll("button")];
+      list[lit]?.classList.remove("lit");
+      lit = (lit + 1) % list.length;
+      list[lit].classList.add("lit");
+      // Nobody may be there: the marks go on, the voice does not.
+      if (!state.reader && ++steps <= list.length * 2) say_aloud(list[lit].textContent);
+    };
+    $("live").textContent = "Press Space when the choice you want is marked.";
+    step();
+    scanStep = setInterval(step, 3000);
+  }, 20000);
+}
+document.addEventListener("keydown", e => {
+  if (!mochi.open) return;
+  if (mochi.at === "hello" && e.code === "Space" && (lit >= 0 || !e.target.closest("button"))) {
+    e.preventDefault();
+    if (e.repeat || Date.now() - mochi.drawn < 500) return;
+    const list = $("screen").querySelectorAll("button"), b = list[Math.max(0, lit)];
+    return b.click();
+  }
+  if (mochi.at === "hello") waitForOne();
+  if (e.key !== "Escape" || mochi.at === "off") return;
+  if (mochi.at === "busy" || mochi.at === "opening") return halt(false);
+  if (Date.now() - mochi.escape < 4000) return halt(true);
+  mochi.escape = Date.now();
+  mochi.note = "Press Escape again to turn everything off.";
+  draw(false);
+  if (mochi.ways.voice) say_aloud(mochi.note);
+});
+$("halt").onclick = () => halt(true);
+$("more").onclick = () => go("more");
+$("to-start").onclick = () => { Object.assign(mochi, { at: "home", note: "" }); tab("start"); };
+
 window.chrome.webview.addEventListener("message", ({ data }) => {
+  // For pictures: which step to show, once it is known how things are.
+  if (data.setup) asked = data.setup;
+  if (data.mochi) mochi.asked = data.mochi;
   if (data.state) show(data.state);
   if (data.tab) tab(data.tab);
   if (data.said) for (const [text, who] of data.said) say(text, who);

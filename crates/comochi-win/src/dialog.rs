@@ -1,4 +1,5 @@
-//! Questions for the person, as native task dialogs.
+//! Questions for the person: in the mochi's own look, or as native task dialogs
+//! in high contrast and wherever that cannot be shown.
 //!
 //! The dialog belongs to the daemon, which no agent may drive. The program that
 //! shows it needs the common controls v6 manifest.
@@ -26,14 +27,38 @@ struct Text {
     no: &'static str,
 }
 
+/// A program as people call it, not as its file is called.
+fn called(app: &str) -> &str {
+    const NAMES: [(&str, &str); 14] = [
+        ("msedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("vivaldi", "Vivaldi"),
+        ("explorer", "File Explorer"),
+        ("winword", "Word"),
+        ("excel", "Excel"),
+        ("powerpnt", "PowerPoint"),
+        ("outlook", "Outlook"),
+        ("olk", "Outlook"),
+        ("ms-teams", "Teams"),
+        ("whatsapp.root", "WhatsApp"),
+    ];
+    NAMES
+        .iter()
+        .find(|(file, _)| file.eq_ignore_ascii_case(app))
+        .map_or(app, |(_, name)| name)
+}
+
 fn text(question: &Question) -> Text {
     const ALLOW: &[(i32, &str)] = &[(SESSION, "Allow for now"), (ALWAYS, "Always allow")];
     match question {
         Question::App { app, view_only } => Text {
             heading: if *view_only {
-                format!("Let an agent look at {app}?")
+                format!("Let an agent look at {}?", called(app))
             } else {
-                format!("Let an agent control {app}?")
+                format!("Let an agent control {}?", called(app))
             },
             body: if *view_only {
                 "It will be able to read what this app shows and take pictures of its window. \
@@ -54,8 +79,20 @@ fn text(question: &Question) -> Text {
             no: "Deny",
         },
         Question::Risky { app, what } => Text {
-            heading: format!("Let an agent {what} in {app}?"),
-            body: "This may not be possible to undo.".into(),
+            // "press ..." as the start of a sentence.
+            heading: {
+                let mut rest = what.chars();
+                let first = rest.next().map(|c| c.to_ascii_uppercase());
+                format!(
+                    "{}{} in {}?",
+                    first.unwrap_or_default(),
+                    rest.as_str(),
+                    called(app)
+                )
+            },
+            body: "CoMochi was asked to do this. It may not be possible to undo, so it is asking \
+                   you first."
+                .into(),
             yes: &[(SESSION, "Yes, this once")],
             no: "No",
         },
@@ -97,6 +134,20 @@ unsafe extern "system" fn on_event(
 pub fn ask(question: &Question) -> Answer {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let text = text(question);
+    if !crate::access::high_contrast() {
+        let buttons: Vec<(i32, &str)> = text.yes.iter().copied().chain([(DENY, text.no)]).collect();
+        let asked = crate::ask::ask(&crate::ask::Ask {
+            heading: &text.heading,
+            body: &text.body,
+            buttons: &buttons,
+        });
+        match asked {
+            Some(SESSION) => return Answer::Session,
+            Some(ALWAYS) => return Answer::Always,
+            Some(_) => return Answer::Deny,
+            None => {}
+        }
+    }
     let title = wide("CoMochi");
     let heading = wide(&text.heading);
     let body = wide(&text.body);
@@ -135,5 +186,20 @@ pub fn ask(question: &Question) -> Answer {
         Ok(()) if pressed == SESSION => Answer::Session,
         Ok(()) if pressed == ALWAYS => Answer::Always,
         _ => Answer::Deny,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_go_by_the_names_people_know() {
+        let question = Question::Risky {
+            app: "msedge".into(),
+            what: "press \"Place order\"".into(),
+        };
+        assert_eq!(text(&question).heading, "Press \"Place order\" in Edge?");
+        assert_eq!(called("garden"), "garden");
     }
 }

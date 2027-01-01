@@ -23,6 +23,9 @@ pub struct Config {
     pub agents: bool,
     /// Before an agent first uses an app. Allow by default.
     pub approval: Approval,
+    /// Before a press that sends, deletes, pays or cannot be taken back,
+    /// whichever tool an agent uses. Ask by default.
+    pub confirm: Approval,
     /// File Explorer, Task Manager, Start and search may be driven, although
     /// they can start any program. On by default.
     pub launchers: bool,
@@ -45,6 +48,9 @@ pub struct Config {
     /// The tray icon asks GitHub once a day whether a newer CoMochi is out.
     /// On by default; nothing is downloaded until the person chooses to update.
     pub updates: bool,
+    /// How long marks stay after the agent that left them has gone. 0: until
+    /// the person dismisses them with the stop shortcut.
+    pub marks_seconds: u32,
 }
 
 /// What agents may do on the separate desktop.
@@ -91,6 +97,7 @@ impl Default for Config {
         Config {
             agents: true,
             approval: Approval::Allow,
+            confirm: Approval::Ask,
             launchers: true,
             shells: true,
             only: None,
@@ -101,6 +108,7 @@ impl Default for Config {
             notify: NotifySettings::default(),
             separate: SeparateSettings::default(),
             updates: true,
+            marks_seconds: 90,
         }
     }
 }

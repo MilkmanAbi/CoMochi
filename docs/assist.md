@@ -53,6 +53,10 @@ mode, and always pair colour with a shape and words. Captions are large.
 Speech uses Windows' voices. If a screen reader such as Narrator or NVDA is
 running, the text goes to it instead, so two voices never talk at once.
 
+Marks left by an agent that has gone stay for 90 seconds. `marks_seconds` in
+`config.json` changes that; with `0` they stay until the person presses
+Ctrl+Alt+Space or Stop on a notification.
+
 Zoom and colour filters end when CoMochi does, even if it crashes. While zoomed,
 the view follows the pointer and the text cursor, as Windows Magnifier does.
 Mouse, finger and pen input reaches only what the magnified screen shows, so
@@ -101,14 +105,37 @@ For each step CoMochi draws an outline and an arrow on the control, and puts a
 panel beside it with the step in large text ("Step 2 of 3"). With `speak` it
 reads the step aloud; with `focus` it dims everything else. The panel looks
 like Windows, follows light, dark and high-contrast mode, and never takes
-focus. Its buttons:
+focus. Its buttons, which can be clicked, touched or pressed with a shortcut:
 
 | Button | What happens |
 |---|---|
 | Show me again | The step is shown and said again |
 | Do it for me | CoMochi presses the control, under the same rules as `act` |
 | I'm lost | The agent hears about it on its next `guide` call |
-| Done, next | For steps that end when the person says so |
+| Stop | The guide ends; nothing more is pressed |
+| Done, next | On to the next step, for when CoMochi did not notice the last one was done |
+
+### Without a mouse
+
+While the panel shows, each button has a shortcut in the order the buttons are
+in: Ctrl+Alt+1 for the first, Ctrl+Alt+2 for the next, and so on. The shortcut
+is not written on the button, but is part of its name for screen readers. The number
+keys above the letters count, not the number pad. The shortcuts are let go as
+soon as the panel goes. If another program already has one, that button shows
+none and can still be clicked. With large text the panel grows wider, or stacks
+its buttons, so the words are not cut.
+
+On some keyboard layouts AltGr is the same as Ctrl+Alt, and AltGr with a number
+types a character (@ or # on several European layouts). There the shortcuts are
+Ctrl+Alt+F1, F2 and so on instead, so nothing the person has to type is taken.
+
+A screen reader is told the step and any note when they change, and again on
+Show me again, without the panel taking focus. It is not told again only
+because the control moved.
+
+A press made without the mouse counts too: a step is done when its control is
+selected, switched, greyed out or gone. A button that stays just as it was
+gives no such sign; Done, next is for that.
 
 When the person clicks somewhere else in the window, the panel says gently
 which one it is. When they leave the window and come back, the step is shown
@@ -116,8 +143,9 @@ and said again; after 30 s without progress it is said once more. The marks
 follow the control if the window moves or scrolls. Ctrl+Alt+Space ends the
 guide, and so does the agent going away. One guide runs at a time.
 
-Not yet: the panel never takes focus, so its buttons can be pressed with the
-mouse, by touch, or by a screen reader, but not with the keyboard alone.
+NVDA 2026.3 read out a step on the test window, and the panel was looked at with
+its shortcuts at the usual text size. Not tried yet: pressing the shortcuts by
+hand, large text sizes, and Narrator.
 
 `guide` with `id` and `wait` (up to 20 s) returns as soon as there is news:
 the next step, "I'm lost", the end, or a stop.

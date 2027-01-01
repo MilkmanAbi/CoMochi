@@ -10,30 +10,37 @@
 //! | `ask.rs` | The box to type a wish into |
 //! | `listen.rs` | Hearing a spoken one, dictation and questions |
 //! | `assistant.rs` | Handing a question to an AI program |
+//! | `hearing.rs` | Live Captions, and cards for programs that flash |
 //!
 //! What this reads out is for the person: it never goes into an agent's reply.
 
+pub mod answer;
 mod ask;
 mod assistant;
 mod follow;
+mod hearing;
+pub(crate) use hearing::high_contrast;
 mod hook;
 mod listen;
 mod player;
 
 use crate::speech::{self, Reader};
 use crate::uia::{Tree, Walker};
-use crate::{act, capture, magnify, ocr, overlay, white, win};
+use crate::{act, banner, capture, magnify, ocr, overlay, white, win};
 pub use assistant::on_path;
+use comochi_core::access::alerts;
 use comochi_core::access::hear::{dictated, Dictated, Heard, Vocabulary};
 use comochi_core::access::keys::{Key, Layer, Meaning};
 use comochi_core::access::point::{self, Grid, Scan, Scanned};
 use comochi_core::access::sound::{self, Signal};
 use comochi_core::access::{colour, words, Assistant, Command, Dictation, Part, Settings, FILE};
+use comochi_core::ledger;
 use comochi_core::platform::InputRules;
 use comochi_core::present::{Overlay, Shape};
 use comochi_core::render::Line;
 use comochi_core::{Actions, Flags, Node, Rect, Role};
 use comochi_proto::Pulse;
+pub use hearing::AlertWatch;
 use hook::Keys;
 use player::Player;
 use serde_json::{json, Value};
@@ -77,6 +84,8 @@ enum Event {
     Run(Command, Option<String>, Sender<Result<String, String>>),
     Set(String, String, Sender<Result<String, String>>),
     Status(Sender<Result<String, String>>),
+    /// The receipt, or where the person was, to be read in the app.
+    Recent(Command, Sender<Result<String, String>>),
     /// Writes a window's sound to a file.
     Save(PathBuf, Option<String>, Sender<Result<String, String>>),
     /// What came of a wish.
@@ -106,7 +115,14 @@ impl Access {
     /// Starts the tools. With `silent` nothing is played, spoken, drawn or
     /// taken from the keyboard: replies say what would have been.
     /// What it is doing is noted in `pulse`.
-    pub fn start(home: &Path, silent: bool, wish: Wish, pulse: Arc<Mutex<Pulse>>) -> Access {
+    /// What was done lately is read from `ledger`.
+    pub fn start(
+        home: &Path,
+        silent: bool,
+        wish: Wish,
+        pulse: Arc<Mutex<Pulse>>,
+        ledger: ledger::Shared,
+    ) -> Access {
         let (events, inbox) = mpsc::channel();
         let on = Arc::new(AtomicBool::new(false));
         let (own, flag) = (events.clone(), Arc::clone(&on));
@@ -116,6 +132,7 @@ impl Access {
             match Tools::new(file, silent, wish, own, flag) {
                 Ok(mut tools) => {
                     tools.pulse = pulse;
+                    tools.ledger = ledger;
                     tools.run(&inbox);
                 }
                 Err(e) => eprintln!("comochi: the access tools did not start: {e}"),
@@ -162,6 +179,10 @@ impl Access {
     pub fn status(&self) -> Result<String, String> {
         self.ask(Event::Status)
     }
+    /// The receipt (`Command::Changed`) or where the person was, as text.
+    pub fn recent(&self, what: Command) -> Result<String, String> {
+        self.ask(|tx| Event::Recent(what, tx))
+    }
 }
 
 #[implement(IUIAutomationFocusChangedEventHandler)]
@@ -192,6 +213,7 @@ struct Asking {
     /// When it was last heard to be at work.
     ticked: Instant,
     /// Where the answer goes, if it was asked in the app.
+    question: String,
     chat: Option<Sender<Result<String, String>>>,
 }
 
@@ -221,6 +243,8 @@ struct Tools {
     player: Player,
     keys: Option<Keys>,
     watch: Option<IUIAutomationFocusChangedEventHandler>,
+    /// Cards for programs that flash for attention.
+    alerts: Option<AlertWatch>,
     layer: Layer,
     /// When the last key came, for giving the keyboard back.
     touched: Instant,
@@ -248,6 +272,7 @@ struct Tools {
     /// How many threads have the microphone open.
     microphones: Arc<AtomicUsize>,
     pulse: Arc<Mutex<Pulse>>,
+    ledger: ledger::Shared,
     dictations: u32,
     white: f32,
     white_at: Instant,
@@ -295,6 +320,7 @@ impl Tools {
             player: Player::default(),
             keys: None,
             watch: None,
+            alerts: None,
             layer: Layer::Off,
             touched: Instant::now(),
             sheet: false,
@@ -315,6 +341,7 @@ impl Tools {
             listening: None,
             microphones: Arc::default(),
             pulse: Arc::default(),
+            ledger: Default::default(),
             dictations: 0,
             white: 0.0,
             white_at: Instant::now(),
@@ -373,8 +400,46 @@ impl Tools {
             let _ = voice.choose(&self.settings.voice);
         }
         trouble.extend(self.tint().err().map(|e| (Part::Colours, e)));
+        trouble.extend(self.hear().err().map(|e| (Part::Alerts, e)));
         self.draw();
         trouble
+    }
+
+    /// Starts, changes or stops the watch for programs that flash.
+    fn hear(&mut self) -> Result<(), String> {
+        if !(self.settings.on && self.settings.alerts) {
+            self.alerts = None;
+            return Ok(());
+        }
+        let every = alerts::every(self.settings.alert_every_s);
+        let hint = self.alert_hint();
+        match &self.alerts {
+            Some(watch) => watch.set(every, hint),
+            None => self.alerts = Some(AlertWatch::start(every, hint)?),
+        }
+        Ok(())
+    }
+
+    /// What a card says about answering it without a mouse.
+    fn alert_hint(&self) -> String {
+        let go = "Go to the window to answer.";
+        let bound = self.settings.bindings();
+        match bound.iter().find(|(_, c)| *c == Command::Hush) {
+            Some((key, _)) => format!(
+                "{go} To dismiss by keyboard: {}, then {}.",
+                self.settings.leader,
+                key.to_uppercase()
+            ),
+            None => go.into(),
+        }
+    }
+
+    /// Shows as well as says, for someone who cannot hear.
+    fn show_and_say(&mut self, text: &str) {
+        if !self.silent {
+            banner::send(banner::Order::Notice { text: text.into() });
+        }
+        self.say(text);
     }
 
     fn tint(&mut self) -> Result<(), String> {
@@ -874,6 +939,9 @@ impl Tools {
                 if let Some(asking) = &self.asking {
                     asking.stop.store(true, SeqCst);
                 }
+                if let Some(watch) = &self.alerts {
+                    watch.dismiss_all();
+                }
             }
             Command::Repeat => {
                 let text = self.last_said.clone();
@@ -883,8 +951,45 @@ impl Tools {
                     text
                 });
             }
+            Command::Captions => {
+                if self.silent {
+                    return Err("There is nobody to show captions to.".into());
+                }
+                let done = hearing::open_captions().inspect_err(|problem| {
+                    banner::send(banner::Order::Notice {
+                        text: problem.clone(),
+                    });
+                })?;
+                self.show_and_say(done);
+            }
+            Command::Alerts => {
+                let mut now = false;
+                self.change(|s| {
+                    s.alerts = !s.alerts;
+                    now = s.alerts;
+                })?;
+                self.show_and_say(match (now, self.settings.on) {
+                    (false, _) => "Attention cards off",
+                    (true, true) => "Attention cards on",
+                    (true, false) => "Attention cards on. They start with the access tools.",
+                });
+            }
+            Command::Changed | Command::Resume => {
+                let text = self.recent(command);
+                self.say(words::at_most(&text, MOST_SAID));
+            }
         }
         Ok(())
+    }
+
+    /// The receipt, or where the person was.
+    fn recent(&self, what: Command) -> String {
+        let ledger = self.ledger.lock().unwrap_or_else(PoisonError::into_inner);
+        if what == Command::Resume {
+            ledger.resume(Instant::now())
+        } else {
+            ledger.receipt(Instant::now())
+        }
     }
 
     /// Opens the microphone for `listen`, after the sound that says so.
@@ -1035,6 +1140,10 @@ impl Tools {
         let job = self
             .talk
             .job(assistant, question, &title, &home, &ctl, chat.is_some())?;
+        self.ledger
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked(question, Instant::now());
         let stop = Arc::new(AtomicBool::new(false));
         let (events, theirs) = (self.events.clone(), Arc::clone(&stop));
         std::thread::spawn(move || {
@@ -1043,15 +1152,19 @@ impl Tools {
         self.asking = Some(Asking {
             stop,
             ticked: Instant::now(),
+            question: question.to_string(),
             chat,
         });
         Ok(())
     }
 
     fn answered(&mut self, answer: Result<Option<String>, String>) {
-        let chat = self.asking.take().and_then(|a| a.chat);
+        let (asked, chat) = self
+            .asking
+            .take()
+            .map_or_else(Default::default, |a| (a.question, a.chat));
         match &answer {
-            Ok(Some(_)) => self.talk.answered(),
+            Ok(Some(text)) => self.talk.answered(&asked, text),
             Ok(None) => {}
             Err(_) => self.talk.forget(),
         }
@@ -1308,7 +1421,7 @@ impl Tools {
             }
             "assistant" => {
                 let wanted = serde_json::from_value(json!(value.trim().to_ascii_lowercase()))
-                    .map_err(|_| "claude, local or none")?;
+                    .map_err(|_| "claude, codex, local, online, other or none")?;
                 self.change(|s| s.assistant = wanted)?;
                 self.talk.forget();
             }
@@ -1341,6 +1454,14 @@ impl Tools {
             "deep_blacks" => {
                 let v = yes(value)?;
                 self.change(|s| s.deep_blacks = v)?;
+            }
+            "alerts" => {
+                let v = yes(value)?;
+                self.change(|s| s.alerts = v)?;
+            }
+            "alert_every_s" => {
+                let v = number()?.clamp(15, 600) as u32;
+                self.change(|s| s.alert_every_s = v)?;
             }
             other => {
                 // Anything else is a command to give another key.
@@ -1392,6 +1513,7 @@ impl Tools {
             (s.crosshair, "crosshair"),
             (s.dwell, "dwell"),
             (s.deep_blacks, "deeper blacks"),
+            (s.alerts, "attention cards"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -1474,6 +1596,9 @@ impl Tools {
                 }
                 Ok(Event::Status(reply)) => {
                     let _ = reply.send(Ok(self.status()));
+                }
+                Ok(Event::Recent(what, reply)) => {
+                    let _ = reply.send(Ok(self.recent(what)));
                 }
                 Ok(Event::Said(text)) => self.say(text),
                 Ok(Event::Asked(heard, window)) => match heard {
@@ -1645,6 +1770,7 @@ mod tests {
         tools.asking = Some(Asking {
             stop: Arc::clone(&working),
             ticked: Instant::now(),
+            question: String::new(),
             chat: None,
         });
         tools.listening = Some(Arc::clone(&open));
@@ -1670,6 +1796,7 @@ mod tests {
             tools.asking = Some(Asking {
                 stop: Arc::default(),
                 ticked: Instant::now(),
+                question: String::new(),
                 chat: Some(chat),
             });
             assert_eq!(tools.put("another", 0, None), Err(BUSY.into()));

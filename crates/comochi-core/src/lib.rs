@@ -8,6 +8,7 @@
 //! | [`behaviour`] | What each [`comochi_proto::Mode`] allows |
 //! | [`policy`], [`approval`], [`config`] | Which apps may be used, and who decides |
 //! | [`access`] | Tools for the person: hearing a window, reaching things, colours |
+//! | [`ledger`] | What was done lately, for the person to check |
 //! | [`awake`] | Keeping the computer awake, and undoing what that changed |
 //! | [`separate`] | The agent's own desktop, as the engine sees it |
 //! | [`platform`] | What an operating system backend has to provide for windows |
@@ -24,6 +25,7 @@ pub mod engine;
 pub mod find;
 pub mod guide;
 pub mod launch;
+pub mod ledger;
 pub mod memory;
 pub mod model;
 pub mod notify;

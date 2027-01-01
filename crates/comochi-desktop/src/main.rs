@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! comochi-desktop                     the notification-area icon
-//! comochi-desktop app [connect|chat]  the app window (and the icon, if it is not there)
+//! comochi-desktop app [controls|connect|chat]  the app window (and the icon, if it is not there)
 //! comochi-desktop viewer [--check]    the window onto the separate desktop
 //! comochi-desktop buddy --pictures <folder>   every mood of the mochi, as files
 //! comochi-desktop app --picture <file> [--tab T] [--dark|--light] [--zoom N] [--say <json file>]
@@ -54,6 +54,8 @@ fn main() -> ExitCode {
     let Some(home) = home else {
         return ExitCode::FAILURE;
     };
+    // A daemon this starts uses the same folder.
+    std::env::set_var(paths::HOME_ENV, &home);
     let result = match args.as_slice() {
         [] => {
             logging::to_file(&home, "tray.log");
@@ -71,7 +73,7 @@ fn main() -> ExitCode {
         }
         ["buddy", "--pictures", folder] => buddy::pictures(std::path::Path::new(folder)),
         ["viewer", "--check"] => viewer::run(home, true),
-        _ => Err("usage: comochi-desktop [app [connect|chat] | viewer [--check]]".into()),
+        _ => Err("usage: comochi-desktop [app [controls|connect|chat] | viewer [--check]]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

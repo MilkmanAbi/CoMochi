@@ -5,7 +5,7 @@
 //! version that is still held; otherwise the full state is sent and says why.
 
 use crate::compact::{compact, Options};
-use crate::model::Node;
+use crate::model::{Flags, Node, Rect, Role};
 use crate::refs::RefTable;
 use crate::render::{self, Line};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -77,12 +77,58 @@ struct Window {
     /// Every element of the latest read, used to resolve refs. After a search
     /// it includes off-screen elements.
     current: Vec<Line>,
+    /// Where the latest read has something to see.
+    taken: Vec<Rect>,
 }
 
 #[derive(Debug)]
 pub struct Memory {
     counter: u64,
     windows: HashMap<u64, Window>,
+}
+
+const MOST_TAKEN: usize = 500;
+
+fn taken(root: &Node) -> Vec<Rect> {
+    // On a web page only the page itself: the largest document.
+    fn page<'a>(node: &'a Node, best: &mut Option<&'a Node>) {
+        let size = |n: &Node| i64::from(n.rect.w) * i64::from(n.rect.h);
+        let larger = best.is_none_or(|b| size(node) > size(b));
+        if node.role == Role::Document && !node.children.is_empty() && larger {
+            *best = Some(node);
+        }
+        node.children.iter().for_each(|n| page(n, best));
+    }
+    fn gather(node: &Node, out: &mut Vec<Rect>) {
+        let seen = !node.flags.has(Flags::OFFSCREEN) && !node.rect.is_empty();
+        let inked = match node.role {
+            Role::Text => node.children.is_empty() && !node.name.trim().is_empty(),
+            Role::Link
+            | Role::Button
+            | Role::SplitButton
+            | Role::Edit
+            | Role::Combo
+            | Role::Spinner
+            | Role::Check
+            | Role::Radio
+            | Role::Tab
+            | Role::MenuItem => true,
+            _ => false,
+        };
+        if seen && inked && out.len() < MOST_TAKEN {
+            let mut r = node.rect;
+            // Its words are beside it, and browsers often leave them out.
+            if matches!(node.role, Role::Check | Role::Radio) && r.w < 2 * r.h {
+                r.w += r.h * (node.name.trim().chars().count().min(60) as i32 * 6 + 5) / 10;
+            }
+            out.push(r);
+        }
+        node.children.iter().for_each(|n| gather(n, out));
+    }
+    let (mut best, mut out) = (None, Vec::new());
+    page(root, &mut best);
+    gather(best.unwrap_or(root), &mut out);
+    out
 }
 
 fn base36(mut n: u64) -> String {
@@ -167,6 +213,13 @@ impl Memory {
             max_items: usize::MAX,
         };
         w.current = render::lines(&compact(root, &wide), &mut w.refs);
+        w.taken = taken(root);
+    }
+
+    /// Where the window has words or controls, as it was last refreshed. From
+    /// before pieces of text are joined, which keeps only the place of the first.
+    pub fn taken(&self, window: u64) -> &[Rect] {
+        self.windows.get(&window).map_or(&[], |w| &w.taken)
     }
 
     /// Like [`Memory::refresh`]; also a number that stands for what an

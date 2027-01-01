@@ -6,9 +6,10 @@
 //! those, a press that cannot be taken back is confirmed by the person: a small
 //! model misreads a screen more often than a large one.
 
+use super::act::{key_presses, times};
 use super::apps::short_app;
 use super::{Call, Engine, Reply};
-use crate::approval::{Answer, Question};
+use crate::config::Approval;
 use crate::memory::Query;
 use crate::model::{Actions, Flags, Role};
 use crate::phrase::{self, Intent, Miss, Use};
@@ -69,7 +70,7 @@ fn usable_control(line: &Line) -> bool {
 
 impl Engine {
     /// The windows this session may know about.
-    fn listed(&mut self, call: &Call) -> Vec<WindowInfo> {
+    pub(super) fn listed(&mut self, call: &Call) -> Vec<WindowInfo> {
         let all = self.platform.windows();
         all.into_iter()
             .filter(|w| self.hidden(call, w).is_none())
@@ -424,23 +425,35 @@ impl Engine {
     }
 
     /// Asks the person before a press that cannot be taken back.
-    fn confirm(&mut self, call: &Call, app: &str, what: &str) -> Result<(), String> {
-        let question = Question::Risky {
-            app: app.to_string(),
-            what: what.to_string(),
-        };
-        let key = format!("risky\n{}\n{app}\n{what}", call.session);
-        match self.approvals.ask(&key, question) {
-            None => Err(next(
-                format!("waiting: the person is being asked whether to {what}"),
-                "the same call again, in a moment",
-            )),
-            Some(Answer::Deny) => Err(next(
-                format!("denied: the person said no to {what}"),
-                "stop, and tell them what you were trying to do",
-            )),
-            Some(_) => Ok(()),
+    fn confirm(&mut self, call: &Call, app: &str, place: &str, what: &str) -> Result<(), String> {
+        if call.config.confirm == Approval::Allow {
+            return Ok(());
         }
+        self.agreed(call, app, place, what).map_err(|why| {
+            if why.starts_with("waiting") {
+                next(
+                    format!("waiting: the person is being asked whether to {what}"),
+                    "the same call again, in a moment",
+                )
+            } else {
+                next(why, "stop, and tell them what you were trying to do")
+            }
+        })
+    }
+
+    /// A step the person has already been asked about, if it needed asking.
+    fn step_agreed(
+        &mut self,
+        call: &Call,
+        number: u64,
+        step: Value,
+        what: String,
+    ) -> Result<(), String> {
+        // Only that press: anything else it turns into is asked about again.
+        self.vouched = Some(what);
+        let done = self.step_plain(call, number, step);
+        self.vouched = None;
+        done
     }
 
     fn press_plain(
@@ -452,13 +465,18 @@ impl Engine {
     ) -> Result<Done, String> {
         let (number, line) = self.control_meant(call, said, Use::Press)?;
         let name = clean(&line.node.name, 60);
-        if phrase::is_risky(&name) {
-            let app = self.app_of(number);
-            self.confirm(call, &app, &format!("press \"{name}\""))?;
-        }
+        let count = extra.as_ref().and_then(whole).unwrap_or(1) as u32;
         let mut step = vec![json!("click"), json!(line.r)];
         step.extend(extra);
-        self.step_plain(call, number, Value::Array(step))?;
+        if phrase::is_risky(&name) {
+            let app = self.app_of(number);
+            let what = format!("press \"{name}\"{}", times(count));
+            let place = format!("w{number} {step:?}");
+            self.confirm(call, &app, &place, &what)?;
+            self.step_agreed(call, number, Value::Array(step), what)?;
+        } else {
+            self.step_plain(call, number, Value::Array(step))?;
+        }
         Ok(Done::Did(format!("{verb} \"{name}\".")))
     }
 
@@ -477,21 +495,19 @@ impl Engine {
 
     fn key_plain(&mut self, call: &Call, combo: &str) -> Result<Done, String> {
         let (number, info) = self.here(call)?;
-        // Delete removes a letter in a field, but a file in a list.
-        let editing = self
-            .session(&call.session)
-            .memory
-            .lines(number)
-            .iter()
-            .any(|l| {
-                l.node.flags.has(Flags::FOCUSED)
-                    && matches!(l.node.role, Role::Edit | Role::Document | Role::Combo)
-            });
-        if matches!(combo, "delete" | "del" | "shift+delete" | "shift+del") && !editing {
+        // Delete removes a letter in a field, but a file in a list. Other keys
+        // are asked about by `act`.
+        let lines = self.session(&call.session).memory.lines(number);
+        let removes = key_presses(combo, lines)
+            .filter(|_| combo.ends_with("delete") || combo.ends_with("del"));
+        if let Some(what) = removes {
             let app = short_app(&info.app).to_string();
-            self.confirm(call, &app, &format!("press {combo}"))?;
+            let place = format!("w{number} {combo}");
+            self.confirm(call, &app, &place, &what)?;
+            self.step_agreed(call, number, json!(["key", combo]), what)?;
+        } else {
+            self.step_plain(call, number, json!(["key", combo]))?;
         }
-        self.step_plain(call, number, json!(["key", combo]))?;
         Ok(Done::Did(format!("Pressed {combo}.")))
     }
 

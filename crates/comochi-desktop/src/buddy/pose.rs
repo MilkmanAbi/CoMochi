@@ -21,6 +21,12 @@ pub enum Mood {
     Asking,
     /// The person stopped an agent.
     Stopped,
+    /// Has come over, and says so.
+    Hello,
+    /// Beside something the person is filling in.
+    Helping,
+    /// Something went well.
+    Cheering,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +50,8 @@ pub enum Mouth {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Bit {
     Heart,
+    /// One of three colours.
+    Spark(u8),
     Snore,
     Dot,
     Note,
@@ -69,6 +77,8 @@ pub struct Pose {
     pub lean: f32,
     /// Off the ground.
     pub lift: f32,
+    /// On its way through the air: 1 at the top of a large hop.
+    pub air: f32,
     /// Where it looks: -1 to 1 each way.
     pub look: (f32, f32),
     pub eyes: Eyes,
@@ -151,6 +161,15 @@ fn hop(pose: &mut Pose, t: f32, height: f32) {
         + 0.09 * between(t, 0.66, 0.74, 0.76, 1.0);
 }
 
+/// Its mouth goes while it says something, for about as long as `words` takes.
+fn talk(pose: &mut Pose, t: f32, words: f32) {
+    let on = between(t, 0.0, 0.1, words - 0.2, words);
+    let open = on * (0.35 + 0.35 * (t * TAU * 3.6).sin() * (t * TAU * 1.3).cos());
+    if open > 0.08 {
+        pose.mouth = Mouth::Open(open);
+    }
+}
+
 /// `since` is how long this mood has lasted, `t` runs on and on, both in
 /// seconds. `look` is where the pointer is. With `calm` nothing moves, for
 /// people who turned animations off.
@@ -162,6 +181,7 @@ pub fn pose(mood: Mood, since: f32, t: f32, look: (f32, f32), calm: bool) -> Pos
         squash: breath * 0.012,
         lean: 0.0,
         lift: 0.0,
+        air: 0.0,
         look,
         eyes: Eyes::Open(if calm { 1.0 } else { blink(t) }),
         mouth: Mouth::Cat,
@@ -289,6 +309,49 @@ pub fn pose(mood: Mood, since: f32, t: f32, look: (f32, f32), calm: bool) -> Pos
                 alpha: 1.0,
             });
         }
+        Mood::Hello => {
+            p.eyes = Eyes::Wide;
+            p.marks = 1.0;
+            p.dango = -0.2;
+            if !calm {
+                hop(&mut p, since - 0.1, 34.0);
+                p.lean = (since * TAU * 1.1).sin() * 5.0 * between(since, 0.0, 0.2, 1.6, 2.2);
+                talk(&mut p, since, 1.8);
+            }
+        }
+        Mood::Helping => {
+            p.dango = -0.2;
+            p.lean = look.0 * 4.0;
+            if !calm {
+                talk(&mut p, since, 1.1);
+                // Still there, and in no hurry.
+                hop(&mut p, since.rem_euclid(9.0) - 6.5, 22.0);
+            }
+        }
+        Mood::Cheering => {
+            p.eyes = Eyes::Happy;
+            p.cheeks = 0.6;
+            p.marks = 1.0;
+            p.dango = -0.2;
+            if !calm {
+                hop(&mut p, since, 60.0);
+                hop(&mut p, since - 0.95, 45.0);
+            }
+            for i in 0..7u8 {
+                let part = ((since - 0.25) / 1.3).clamp(0.0, 1.0);
+                let angle = PI * (1.12 + 0.76 * f32::from(i) / 6.0);
+                let far = (1.0 - (1.0 - part).powi(3)) * (300.0 + 40.0 * f32::from(i % 3));
+                if part > 0.0 && part < 1.0 {
+                    p.floating.push(Floating {
+                        bit: Bit::Spark(i),
+                        x: 660.0 + angle.cos() * far,
+                        y: 480.0 + angle.sin() * far * 0.9 + part * part * 110.0,
+                        size: 0.7 + 0.25 * f32::from(i % 3),
+                        alpha: between(part, 0.0, 0.1, 0.55, 1.0),
+                    });
+                }
+            }
+        }
         Mood::Stopped => {
             p.lean = -3.0;
             p.dango = -0.15;
@@ -332,7 +395,7 @@ pub fn pace(mood: Mood, t: f32, calm: bool) -> u32 {
 mod tests {
     use super::*;
 
-    pub const ALL: [Mood; 9] = [
+    pub const ALL: [Mood; 12] = [
         Mood::Idle,
         Mood::Asleep,
         Mood::Happy,
@@ -342,6 +405,9 @@ mod tests {
         Mood::Thinking,
         Mood::Asking,
         Mood::Stopped,
+        Mood::Hello,
+        Mood::Helping,
+        Mood::Cheering,
     ];
 
     #[test]
@@ -355,7 +421,12 @@ mod tests {
                 assert!((0.0..=80.0).contains(&p.lift), "{mood:?} {p:?}");
                 for f in &p.floating {
                     assert!((0.0..=1.0).contains(&f.alpha), "{mood:?} {f:?}");
-                    assert!((700.0..1080.0).contains(&f.x) && f.y > 170.0, "{f:?}");
+                    let left = if matches!(f.bit, Bit::Spark(_)) {
+                        220.0
+                    } else {
+                        700.0
+                    };
+                    assert!((left..1080.0).contains(&f.x) && f.y > 130.0, "{f:?}");
                 }
                 if let Some(b) = before {
                     let step = (p.squash - b.squash).abs();

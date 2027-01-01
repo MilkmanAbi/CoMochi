@@ -140,6 +140,11 @@ fn access(tools: &Access, request: &Request) -> Response {
         tools.save(file.into(), window)
     } else if let Some(question) = text("chat") {
         tools.chat(&question)
+    } else if let Some(what) = text("recent") {
+        match Command::named(&what) {
+            Some(what @ (Command::Changed | Command::Resume)) => tools.recent(what),
+            _ => Err("changed or resume".into()),
+        }
     } else if let Some(name) = text("set") {
         tools.set(&name, &text("to").unwrap_or_default())
     } else {
@@ -311,6 +316,7 @@ pub fn serve(home: PathBuf, role: Role) -> Result<(), String> {
             silent,
             wish(send.clone()),
             Arc::clone(&signs.pulse),
+            engine.ledger(),
         ))
     });
     {

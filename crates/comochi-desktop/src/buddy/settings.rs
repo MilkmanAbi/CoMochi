@@ -11,6 +11,15 @@ pub struct Settings {
     pub on: bool,
     /// Stays above other windows.
     pub on_top: bool,
+    /// Helps from its place instead of coming over.
+    pub stay: bool,
+    /// Its words and its buttons are larger.
+    pub bigger: bool,
+    pub easier: bool,
+    /// It fills things in for the person, who tells it what.
+    pub with_me: bool,
+    /// Comes when its name is said: the microphone stays on.
+    pub hears: bool,
     /// The body's width, at 96 pixels an inch.
     pub width: u32,
     /// Where it sits on the screen, once it has been moved.
@@ -22,6 +31,11 @@ impl Default for Settings {
         Settings {
             on: false,
             on_top: true,
+            stay: false,
+            bigger: false,
+            easier: false,
+            with_me: false,
+            hears: false,
             width: 120,
             place: None,
         }
@@ -61,6 +75,11 @@ mod tests {
         let chosen = Settings {
             on: true,
             on_top: false,
+            stay: true,
+            bigger: true,
+            easier: false,
+            with_me: true,
+            hears: true,
             width: 180,
             place: Some((-300, 40)),
         };

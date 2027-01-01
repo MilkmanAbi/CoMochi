@@ -203,6 +203,9 @@ reply names what is open over it. Points on such a dialog are accepted.
 |---|---|
 | `w`, `steps` | Start a guide: up to 30 steps like `"button:Save 'Press Save'"` |
 | `title`, `speak`, `focus` | A short title on the panel; read steps aloud; dim the rest |
+| `auto` | CoMochi does this many steps from the start itself, showing each first; the person does the rest. Risky presses are still asked about |
+| `end` | What to say at the end |
+| `alone` | No agent is watching: leaves out I'm lost |
 | `id`, `wait` | Wait up to 20 s for news about a running guide |
 | `stop` | End it |
 

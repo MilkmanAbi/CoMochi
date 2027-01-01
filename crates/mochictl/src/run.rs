@@ -88,12 +88,22 @@ impl Server {
 
     pub fn chat(&mut self, mut body: Value) -> Result<Value, String> {
         body["model"] = json!(self.model);
-        let (status, answer) = http::json(
-            &self.address,
-            "/chat/completions",
-            Some(&body.to_string()),
-            self.key.as_deref(),
-        )?;
+        let ask = |body: &Value| {
+            http::json(
+                &self.address,
+                "/chat/completions",
+                Some(&body.to_string()),
+                self.key.as_deref(),
+            )
+        };
+        let (mut status, mut answer) = ask(&body)?;
+        // Several newer models choose their own.
+        if status == 400 && String::from_utf8_lossy(&answer).contains("temperature") {
+            if let Some(body) = body.as_object_mut() {
+                body.remove("temperature");
+            }
+            (status, answer) = ask(&body)?;
+        }
         if status != 200 {
             let text: String = String::from_utf8_lossy(&answer).chars().take(300).collect();
             return Err(format!("the model server answered {status}: {text}"));

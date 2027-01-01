@@ -539,36 +539,63 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Words for presses that cannot be taken back.
+const RISKY: [&str; 27] = [
+    "send",
+    "delete",
+    "remove",
+    "buy",
+    "pay",
+    "purchase",
+    "order",
+    "checkout",
+    "submit",
+    "post",
+    "publish",
+    "uninstall",
+    "erase",
+    "format",
+    "transfer",
+    "discard",
+    "donate",
+    "subscribe",
+    "unsubscribe",
+    "wipe",
+    "reset",
+    "restart",
+    "shutdown",
+    "overwrite",
+    "trash",
+    "confirm",
+    "don't",
+];
+
+/// The words of a name, without "order" where it is a list to look at.
+fn commands(control: &str) -> Vec<String> {
+    let all = words(control);
+    all.iter()
+        .enumerate()
+        .filter(|(i, word)| {
+            let next = all.get(i + 1).map_or("", String::as_str);
+            *word != "order"
+                || !(["history", "status", "details", "tracking"].contains(&next)
+                    || *i > 0 && all[i - 1] == "sort")
+        })
+        .map(|(_, word)| word.clone())
+        .collect()
+}
+
+/// Whether a name opens with such a word: a button's own name is a command
+/// however long it is.
+pub fn starts_risky(control: &str) -> bool {
+    commands(control)
+        .first()
+        .is_some_and(|w| RISKY.contains(&w.as_str()))
+}
+
 /// Presses that cannot be taken back, or that reach other people.
 pub fn is_risky(control: &str) -> bool {
-    const RISKY: [&str; 25] = [
-        "send",
-        "delete",
-        "remove",
-        "buy",
-        "pay",
-        "purchase",
-        "order",
-        "checkout",
-        "submit",
-        "post",
-        "publish",
-        "uninstall",
-        "erase",
-        "format",
-        "transfer",
-        "discard",
-        "donate",
-        "subscribe",
-        "unsubscribe",
-        "wipe",
-        "reset",
-        "restart",
-        "shutdown",
-        "overwrite",
-        "don't",
-    ];
-    let words = words(control);
+    let words = commands(control);
     // Long names are sentences or messages, not commands.
     words.len() <= 8
         && (words.iter().any(|w| RISKY.contains(&w.as_str()))

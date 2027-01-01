@@ -1,6 +1,8 @@
 //! Speaking to the person: Windows' own voices, or their screen reader when one
 //! is running, so two voices never talk at once.
 
+use comochi_core::access::Settings;
+use std::path::PathBuf;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Media::Speech::{
     ISpObjectToken, ISpVoice, SpObjectToken, SpVoice, SPVPRI_ALERT,
@@ -34,12 +36,40 @@ pub fn screen_reader() -> bool {
     read.is_ok() && on.as_bool()
 }
 
+/// The text as a voice should read it. English voices say "mochi" with the a of
+/// "father"; spelt like this they say it with the o of "mode".
+fn aloud(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for part in text.split_inclusive(|c: char| !c.is_alphanumeric()) {
+        let word = part.trim_end_matches(|c: char| !c.is_alphanumeric());
+        match word.to_lowercase().as_str() {
+            "mochi" => out.push_str("moachi"),
+            "comochi" => out.push_str("coh-moachi"),
+            _ => out.push_str(word),
+        }
+        out.push_str(&part[word.len()..]);
+    }
+    out
+}
+
+/// The voice of guides and agents, in the sound the person chose.
 #[derive(Default)]
 pub struct Voice {
     voice: Option<ISpVoice>,
+    /// Where the person's choice is kept.
+    settings: PathBuf,
+    /// The choice in use: part of a voice's name, and the speed.
+    chosen: (String, i32),
 }
 
 impl Voice {
+    pub fn new(settings: PathBuf) -> Voice {
+        Voice {
+            settings,
+            ..Voice::default()
+        }
+    }
+
     pub fn say(&mut self, text: &str) -> Result<(), String> {
         if screen_reader() {
             return crate::overlay::announce(text);
@@ -48,9 +78,20 @@ impl Voice {
             let voice: ISpVoice = unsafe { CoCreateInstance(&SpVoice, None, CLSCTX_ALL) }
                 .map_err(|e| format!("no voice: {}", e.message()))?;
             self.voice = Some(voice);
+            self.chosen = Default::default();
         }
-        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
         let voice = self.voice.as_ref().ok_or("no voice")?;
+        // Read each time: the person may have just changed it.
+        if let Ok(s) = Settings::load(&self.settings) {
+            let wanted = (s.voice, s.speed);
+            if wanted != self.chosen {
+                // One that has been removed is no reason to be silent.
+                let _ = set_voice(voice, &wanted.0);
+                let _ = unsafe { voice.SetRate(wanted.1.clamp(-10, 10)) };
+                self.chosen = wanted;
+            }
+        }
+        let wide: Vec<u16> = aloud(text).encode_utf16().chain([0]).collect();
         unsafe { voice.Speak(PCWSTR(wide.as_ptr()), ASYNC | PURGE | NOT_XML, None) }
             .map_err(|e| format!("could not speak: {}", e.message()))
     }
@@ -84,7 +125,7 @@ impl Reader {
     }
 
     pub fn say(&self, text: &str) -> Result<(), String> {
-        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        let wide: Vec<u16> = aloud(text).encode_utf16().chain([0]).collect();
         unsafe {
             self.voice
                 .Speak(PCWSTR(wide.as_ptr()), ASYNC | PURGE | NOT_XML, None)
@@ -180,6 +221,112 @@ pub fn voices() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Media::Audio::{WAVEFORMATEX, WAVE_FORMAT_PCM};
+    use windows::Win32::Media::Speech::{ISpStream, SpStream, SPFM_CREATE_ALWAYS};
+
+    /// From `sapi.h`: the sound is as its header says.
+    const WAVE_FORMAT: windows::core::GUID =
+        windows::core::GUID::from_u128(0xc31adbae_527f_4ff5_a230_f62bb61ff70c);
+    /// From `sapi.h`: a voice says each sound as it makes it.
+    const PHONEME: u64 = 6;
+    const PAUSE: u16 = 7;
+
+    /// The sounds a voice makes for a text, as Windows numbers the sounds of
+    /// American English. Nothing is played.
+    fn sounds(name: &str, text: &str) -> windows::core::Result<Vec<u16>> {
+        let file = std::env::temp_dir().join(format!("comochi-sounds-{}.wav", std::process::id()));
+        let mut made = Vec::new();
+        unsafe {
+            let voice: ISpVoice = CoCreateInstance(&SpVoice, None, CLSCTX_ALL)?;
+            let stream: ISpStream = CoCreateInstance(&SpStream, None, CLSCTX_ALL)?;
+            let format = WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_PCM as u16,
+                nChannels: 1,
+                nSamplesPerSec: 16_000,
+                nAvgBytesPerSec: 32_000,
+                nBlockAlign: 2,
+                wBitsPerSample: 16,
+                cbSize: 0,
+            };
+            let wanted = 1 << PHONEME | 1 << 30 | 1 << 33;
+            stream.BindToFile(
+                &HSTRING::from(file.as_os_str()),
+                SPFM_CREATE_ALWAYS,
+                Some(&WAVE_FORMAT),
+                Some(&format),
+                wanted,
+            )?;
+            voice.SetOutput(&stream, true)?;
+            set_voice(&voice, name).expect(name);
+            voice.Speak(&HSTRING::from(text), NOT_XML, None)?;
+            stream.Close()?;
+        }
+        // The file lists them after the sound, 24 bytes each.
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        let list = bytes.windows(4).rposition(|w| w == b"EVNT").map(|i| i + 8);
+        for event in bytes[list.unwrap_or(bytes.len())..].as_chunks::<24>().0 {
+            let sound = u16::from_le_bytes([event[16], event[17]]);
+            if u64::from(event[0]) == PHONEME && sound != PAUSE {
+                made.push(sound);
+            }
+        }
+        let _ = std::fs::remove_file(&file);
+        Ok(made)
+    }
+
+    #[test]
+    fn mochi_is_said_with_the_o_of_mode() {
+        let _ = crate::init();
+        // m, the o of "mode", ch, ee.
+        const MOCHI: [u16; 4] = [32, 35, 18, 28];
+        for (name, _) in voices().iter().filter(|v| v.0.contains("English")) {
+            // Machines that cannot record a voice have nothing to test.
+            let Ok(said) = sounds(name, &aloud("Mochi")) else {
+                return;
+            };
+            assert_eq!(said, MOCHI, "{name}");
+            let said = sounds(name, &aloud("CoMochi")).unwrap();
+            assert_eq!(said[..2], [30, 35], "{name}");
+            assert_eq!(said[2..], MOCHI, "{name}");
+        }
+    }
+
+    #[test]
+    fn guides_speak_in_the_voice_the_person_chose() {
+        let _ = crate::init();
+        let all = voices();
+        let Some((name, id)) = all.last().filter(|_| !screen_reader()) else {
+            return;
+        };
+        let file = std::env::temp_dir().join(format!("comochi-voice-{}.json", std::process::id()));
+        let mut voice = Voice::new(file.clone());
+        // Nothing chosen yet, and nothing to hear.
+        if voice.say("").is_err() {
+            return;
+        }
+        let wish = Settings {
+            voice: name.clone(),
+            speed: -4,
+            ..Settings::default()
+        };
+        wish.save(&file).unwrap();
+        voice.say("").unwrap();
+        let _ = std::fs::remove_file(&file);
+        let inner = voice.voice.as_ref().unwrap();
+        let (mut speed, used) = unsafe {
+            let token = inner.GetVoice().unwrap();
+            (0, token.GetId().unwrap().to_string().unwrap())
+        };
+        unsafe { inner.GetRate(&mut speed).unwrap() };
+        assert_eq!((speed, used), (-4, id.clone()));
+    }
+
+    #[test]
+    fn only_the_name_is_respelt() {
+        assert_eq!(aloud("Hello, I'm mochi."), "Hello, I'm moachi.");
+        assert_eq!(aloud("Mochi's CoMochi"), "moachi's coh-moachi");
+        assert_eq!(aloud("mochis, mochictl, 餅 é"), "mochis, mochictl, 餅 é");
+    }
 
     #[test]
     fn every_voice_listed_can_be_chosen() {
